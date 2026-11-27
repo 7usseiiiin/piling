@@ -1,0 +1,21 @@
+Starting a Gradle Daemon, 7 stopped Daemons could not be reused, use --status for details
+> Task :app:preBuild UP-TO-DATE
+> Task :app:preDebugBuild UP-TO-DATE
+> Task :app:generateDebugBuildConfig UP-TO-DATE
+> Task :app:generateDebugResources UP-TO-DATE
+> Task :app:processDebugGoogleServices UP-TO-DATE
+> Task :app:packageDebugResources UP-TO-DATE
+> Task :app:processDebugNavigationResources UP-TO-DATE
+> Task :app:parseDebugLocalResources UP-TO-DATE
+> Task :app:generateDebugRFile UP-TO-DATE
+> Task :app:kspDebugKotlin UP-TO-DATE
+> Task :app:compileDebugKotlin
+w: file:///D:/seeem/untitled/app/src/main/java/com/example/data/export/PdfReportGenerator.kt:1844:17 Condition is always 'true'.
+w: file:///D:/seeem/untitled/app/src/main/java/com/example/data/export/PhoneStorageManager.kt:193:53 Unnecessary non-null assertion (!!) on a non-null receiver of type 'Uri'.
+w: file:///D:/seeem/untitled/app/src/main/java/com/example/data/export/PhoneStorageManager.kt:194:58 Unnecessary non-null assertion (!!) on a non-null receiver of type 'Uri'.
+w: file:///D:/seeem/untitled/app/src/main/java/com/example/data/export/PhoneStorageManager.kt:197:80 Unnecessary non-null assertion (!!) on a non-null receiver of type 'Uri'.
+
+[Incubating] Problems report is available at: file:///D:/seeem/untitled/build/reports/problems/problems-report.html
+
+BUILD SUCCESSFUL in 3m 14s
+? actionable tasks: ? executed, ? up-to-date
