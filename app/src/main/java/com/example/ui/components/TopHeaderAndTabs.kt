@@ -5,8 +5,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -69,15 +68,19 @@ import com.example.domain.model.PilingMath
 import com.example.domain.model.ReportAppearanceConfig
 import com.example.domain.model.SiteDirections
 import com.example.ui.theme.DeepSlate
+import com.example.ui.theme.LocalAppStrings
 import com.example.ui.theme.LocalPilingColors
-import com.example.ui.theme.AccentTeal
-import com.example.ui.theme.AccentTealDark
+import com.example.ui.theme.localizedAppearanceText
+import com.example.ui.theme.AccentIndigo
+import com.example.ui.theme.AccentIndigoDark
 
 @Composable
 fun PilingTopHeader(
   activeBlock: String,
   activeRow: Int,
   linePrefix: String = PilingConstants.DEFAULT_LINE_PREFIX,
+  visibleRows: Set<Int> = setOf(1, 2, 3),
+  visibleExteriorLines: Set<Int> = PilingConstants.ALL_EXTERIOR_LINES,
   siteDirections: SiteDirections = SiteDirections(),
   centerCol: Int = PilingConstants.MID,
   appearance: ReportAppearanceConfig = ReportAppearanceConfig(),
@@ -96,8 +99,6 @@ fun PilingTopHeader(
   onSelectBlock: (String) -> Unit,
   onSelectRow: (Int) -> Unit,
   onSelectLinePrefix: (String) -> Unit = {},
-  onOpenSiteDirections: () -> Unit = {},
-  onOpenCenterSettings: () -> Unit = {},
   onOpenFilter: () -> Unit,
   onTogglePen: () -> Unit,
   onToggleMultiSelect: () -> Unit,
@@ -107,6 +108,7 @@ fun PilingTopHeader(
   onHeaderColClick: (Int) -> Unit,
 ) {
   val ext = LocalPilingColors.current
+  val strings = LocalAppStrings.current
   var showBlockPicker by remember { mutableStateOf(false) }
   var showLinePrefixPicker by remember { mutableStateOf(false) }
   val headerTitleColor =
@@ -115,7 +117,12 @@ fun PilingTopHeader(
     } else {
       PilingMath.parseComposeColor(appearance.titleColorHex, MaterialTheme.colorScheme.onSurface)
     }
-  val p6HeaderColor = PilingMath.parseComposeColor(appearance.p6ColorHex, if (ext.isDark) AccentTeal else AccentTealDark)
+  val p6HeaderColor = PilingMath.parseComposeColor(appearance.p6ColorHex, if (ext.isDark) AccentIndigo else AccentIndigoDark)
+  val hasVisibleExterior = visibleExteriorLines.any(PilingConstants::isExteriorLine)
+  val maxCols = if (hasVisibleExterior) PilingConstants.MAX_COLS else PilingConstants.COLS
+  val canJumpToLastEdited =
+    lastEditedLine in 1..PilingConstants.LINES &&
+      (!PilingConstants.isExteriorLine(lastEditedLine) || lastEditedLine in visibleExteriorLines)
 
   Surface(
     color = MaterialTheme.colorScheme.surface,
@@ -123,35 +130,21 @@ fun PilingTopHeader(
     modifier = Modifier.fillMaxWidth(),
   ) {
     Column(modifier = Modifier.fillMaxWidth().statusBarsPadding()) {
-      // Top bar: Brand + Line Prefix + Block Selector + Menu
+      // Identity bar: brand emblem + screen name + block chooser + menu
       Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
       ) {
         BrandEmblem(modifier = Modifier.size(34.dp))
-        Column(modifier = Modifier.weight(1f)) {
-          Text(
-            text = "${appearance.rowScreenTitle.ifBlank { "شبكة الحفر" }} · Row $activeRow",
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-            color = headerTitleColor,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
-          Text(
-            text = activeBlock,
-            style = MaterialTheme.typography.labelSmall,
-            color = ext.mutedText,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
-        }
-
-        LinePrefixPillButton(
-          linePrefix = linePrefix,
-          onClick = { showLinePrefixPicker = true },
-          modifier = Modifier.testTag("line_prefix_selector_button"),
+        Text(
+          text = localizedAppearanceText(appearance.rowScreenTitle, "شبكة الحفر", "Drilling grid", strings),
+          style = MaterialTheme.typography.titleLarge,
+          fontWeight = FontWeight.ExtraBold,
+          color = headerTitleColor,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+          modifier = Modifier.weight(1f),
         )
 
         // Block selector pill
@@ -174,7 +167,7 @@ fun PilingTopHeader(
             Spacer(Modifier.width(4.dp))
             Icon(
               imageVector = Icons.Default.KeyboardArrowDown,
-              contentDescription = "اختر البلوك",
+              contentDescription = strings["Choose block"],
               tint = ext.mutedText,
               modifier = Modifier.size(18.dp),
             )
@@ -192,7 +185,7 @@ fun PilingTopHeader(
           ) {
             Icon(
               imageVector = Icons.Default.Menu,
-              contentDescription = "القائمة والتخزين",
+              contentDescription = strings["Menu & storage"],
               tint = MaterialTheme.colorScheme.onSurface,
             )
           }
@@ -203,7 +196,7 @@ fun PilingTopHeader(
                   .padding(4.dp)
                   .size(9.dp)
                   .clip(CircleShape)
-                  .background(AccentTeal)
+                  .background(AccentIndigo)
             )
           }
         }
@@ -221,14 +214,14 @@ fun PilingTopHeader(
             .padding(3.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
       ) {
-        for (r in 1..PilingConstants.ROWS) {
+        for (r in (1..PilingConstants.ROWS).filter { it in visibleRows }) {
           val selected = r == activeRow
           val count = rowCounts.getOrElse(r) { 0 }
           Surface(
             onClick = { onSelectRow(r) },
-            shape = RoundedCornerShape(10.dp),
+            shape = RoundedCornerShape(11.dp),
             color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
-            shadowElevation = if (selected) 2.dp else 0.dp,
+            shadowElevation = if (selected) 1.dp else 0.dp,
             modifier = Modifier.weight(1f).heightIn(min = 42.dp).testTag("row_tab_$r"),
           ) {
             Row(
@@ -237,8 +230,9 @@ fun PilingTopHeader(
               modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
             ) {
               Text(
-                text = "Row $r",
+                text = strings.format("Row %1\$d", r),
                 style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
                 color =
                   if (selected) MaterialTheme.colorScheme.onPrimary
                   else MaterialTheme.colorScheme.onSurface,
@@ -248,13 +242,17 @@ fun PilingTopHeader(
                 contentAlignment = Alignment.Center,
                 modifier =
                   Modifier.clip(CircleShape)
-                    .background(if (selected) AccentTeal else ext.lineBorder)
+                    .background(
+                      if (selected) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.18f)
+                      else ext.lineBorder.copy(alpha = 0.65f)
+                    )
                     .padding(horizontal = 7.dp, vertical = 1.dp),
               ) {
                 Text(
                   text = count.toString(),
                   style = MaterialTheme.typography.labelSmall,
-                  color = if (selected) DeepSlate else ext.mutedText,
+                  color =
+                    if (selected) MaterialTheme.colorScheme.onPrimary else ext.mutedText,
                   fontWeight = FontWeight.Bold,
                 )
               }
@@ -263,121 +261,160 @@ fun PilingTopHeader(
         }
       }
 
-      // Filter / Pen / Multi-Select / Field Action Strip
-      val filterLabel =
+      // Tool dock: edit modes as one segmented control + filter sheet entry
+      val filterActive = activeFilter != null || activeCustomFilterName != null
+      val filterName =
         when {
-          activeCustomFilterName != null -> "فلتر: $activeCustomFilterName"
-          activeFilter != null -> "فلتر: ${activeFilter.displayName(noteTypeTitles)}"
-          else -> "فلتر"
+          activeCustomFilterName != null -> activeCustomFilterName
+          activeFilter != null -> activeFilter.displayName(noteTypeTitles, strings.language)
+          else -> null
         }
       Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         modifier =
           Modifier.fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
             .padding(horizontal = 12.dp)
-            .padding(bottom = if (lastEditedLine in 1..PilingConstants.LINES) 6.dp else 8.dp),
+            .padding(bottom = if (canJumpToLastEdited) 6.dp else 8.dp),
       ) {
-        ActionFilterChip(
-          label = filterLabel,
-          selected = activeFilter != null || activeCustomFilterName != null,
-          icon = Icons.Default.FilterAlt,
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(3.dp),
+          modifier =
+            Modifier.weight(1f)
+              .clip(RoundedCornerShape(12.dp))
+              .background(MaterialTheme.colorScheme.background)
+              .border(1.dp, ext.lineBorder, RoundedCornerShape(12.dp))
+              .padding(3.dp),
+        ) {
+          ToolToggleSegment(
+            label = strings["Pen"],
+            icon = Icons.Default.Edit,
+            selected = penMode,
+            onClick = onTogglePen,
+            modifier = Modifier.weight(1f).testTag("pen_mode_button"),
+          )
+          ToolToggleSegment(
+            label = strings["Select"],
+            icon = Icons.Default.CheckBox,
+            selected = multiSelectMode,
+            onClick = onToggleMultiSelect,
+            modifier = Modifier.weight(1f).testTag("multi_select_button"),
+          )
+          ToolToggleSegment(
+            label = strings["Field"],
+            icon = Icons.Default.WbSunny,
+            selected = fieldMode,
+            onClick = onToggleFieldMode,
+            modifier = Modifier.weight(1f).testTag("field_mode_button"),
+          )
+        }
+
+        Surface(
           onClick = onOpenFilter,
-          modifier = Modifier.testTag("filter_button"),
-        )
-        ActionFilterChip(
-          label = "قلم",
-          selected = penMode,
-          icon = Icons.Default.Edit,
-          onClick = onTogglePen,
-          modifier = Modifier.testTag("pen_mode_button"),
-        )
-        ActionFilterChip(
-          label = "تحديد",
-          selected = multiSelectMode,
-          icon = Icons.Default.CheckBox,
-          onClick = onToggleMultiSelect,
-          modifier = Modifier.testTag("multi_select_button"),
-        )
-        ActionFilterChip(
-          label = "ميداني",
-          selected = fieldMode,
-          icon = Icons.Default.WbSunny,
-          onClick = onToggleFieldMode,
-          modifier = Modifier.testTag("field_mode_button"),
-        )
-        ActionFilterChip(
-          label = if (centerCol > 0) "السنتر P$centerCol" else "بدون سنتر",
-          selected = centerCol != PilingConstants.centerColForLine(4),
-          icon = Icons.Default.MyLocation,
-          onClick = onOpenCenterSettings,
-          modifier = Modifier.testTag("center_settings_button"),
-        )
+          shape = RoundedCornerShape(12.dp),
+          color =
+            if (filterActive) {
+              MaterialTheme.colorScheme.primary.copy(alpha = if (ext.isDark) 0.20f else 0.09f)
+            } else {
+              MaterialTheme.colorScheme.surface
+            },
+          border =
+            BorderStroke(
+              1.dp,
+              if (filterActive) MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+              else ext.lineBorder,
+            ),
+          modifier = Modifier.heightIn(min = 46.dp).testTag("filter_button"),
+        ) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+          ) {
+            Icon(
+              imageVector = Icons.Default.FilterAlt,
+              contentDescription = if (filterName == null) strings["Filter comments"] else null,
+              tint =
+                if (filterActive) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.onSurface,
+              modifier = Modifier.size(16.dp),
+            )
+            if (filterName != null) {
+              Spacer(Modifier.width(4.dp))
+              Text(
+                text = filterName,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 72.dp),
+              )
+            }
+          }
+        }
       }
 
-      if (lastEditedLine in 1..PilingConstants.LINES) {
+      if (canJumpToLastEdited) {
         val lineText = "$linePrefix$lastEditedLine"
         val jumpLabel =
           if (lastEditedBlock.isNotBlank() &&
             (lastEditedBlock != activeBlock || (lastEditedRow in 1..PilingConstants.ROWS && lastEditedRow != activeRow))
           ) {
-            "آخر تعديل: $lastEditedBlock · Row $lastEditedRow · $lineText"
+            strings.format(
+              "Last edited: %1\$s · Row %2\$d · %3\$s",
+              lastEditedBlock,
+              lastEditedRow,
+              lineText,
+            )
           } else {
-            "آخر تعديل: $lineText"
+            strings.format("Last edited: %1\$s", lineText)
           }
-        val sapphireAccent = Color(0xFF0284C7)
-        val cyanHighlight = Color(0xFF38BDF8)
         Surface(
           onClick = onJumpToLastEdited,
-          shape = CircleShape,
-          color = Color(0xFF0F172A),
-          border = BorderStroke(1.dp, sapphireAccent.copy(alpha = 0.75f)),
-          shadowElevation = 2.dp,
+          shape = RoundedCornerShape(12.dp),
+          color = MaterialTheme.colorScheme.primary.copy(alpha = if (ext.isDark) 0.16f else 0.07f),
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
           modifier =
             Modifier.fillMaxWidth()
               .padding(horizontal = 12.dp)
               .padding(bottom = 8.dp)
-              .heightIn(min = 38.dp)
+              .heightIn(min = 40.dp)
               .testTag("jump_last_edited_button"),
         ) {
           Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 7.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 7.dp),
           ) {
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
+            Icon(
+              imageVector = Icons.Default.MyLocation,
+              contentDescription = null,
+              tint = MaterialTheme.colorScheme.primary,
+              modifier = Modifier.size(16.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+              text = jumpLabel,
+              style = MaterialTheme.typography.labelMedium,
+              fontWeight = FontWeight.Bold,
+              color = MaterialTheme.colorScheme.onSurface,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
               modifier = Modifier.weight(1f),
-            ) {
-              Icon(
-                imageVector = Icons.Default.MyLocation,
-                contentDescription = "الانتقال إلى آخر صف تم تعديله",
-                tint = cyanHighlight,
-                modifier = Modifier.size(16.dp),
-              )
-              Spacer(Modifier.width(8.dp))
-              Text(
-                text = jumpLabel,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Bold,
-                color = Color.White,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-              )
-            }
+            )
+            Spacer(Modifier.width(6.dp))
             Box(
               contentAlignment = Alignment.Center,
               modifier =
-                Modifier.clip(CircleShape)
-                  .background(sapphireAccent)
-                  .padding(horizontal = 10.dp, vertical = 2.dp),
+                Modifier.clip(RoundedCornerShape(7.dp))
+                  .background(MaterialTheme.colorScheme.primary)
+                  .padding(horizontal = 9.dp, vertical = 3.dp),
             ) {
               Text(
-                text = "انتقال",
+                text = strings["Go"],
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.ExtraBold,
-                color = Color.White,
+                color = MaterialTheme.colorScheme.onPrimary,
               )
             }
           }
@@ -396,7 +433,7 @@ fun PilingTopHeader(
               .padding(vertical = 6.dp, horizontal = 12.dp),
         ) {
           Text(
-            text = "$linePrefix · ميل",
+            text = strings.format("%1\$s · %2\$s", linePrefix, strings["Slope"]),
             style = MaterialTheme.typography.labelSmall,
             color = ext.mutedText,
             fontWeight = FontWeight.Bold,
@@ -408,10 +445,11 @@ fun PilingTopHeader(
                 .clickable { showLinePrefixPicker = true }
                 .padding(vertical = 2.dp),
           )
-          for (col in 1..PilingConstants.MAX_COLS) {
-            val isStdMid = col == PilingConstants.MID
-            val isExtMid = col == PilingConstants.EXTERIOR_MID
-            val isExtOnly = col > PilingConstants.COLS
+          for (col in 1..maxCols) {
+            // centerCol == 0 means the row has no center pile, so nothing is highlighted
+            val isStdMid = centerCol in 1..PilingConstants.COLS && col == centerCol
+            val isExtMid = hasVisibleExterior && col == PilingConstants.EXTERIOR_MID
+            val isExtOnly = hasVisibleExterior && col > PilingConstants.COLS
             Box(
               contentAlignment = Alignment.Center,
               modifier =
@@ -435,18 +473,18 @@ fun PilingTopHeader(
                   color =
                     when {
                       isStdMid || isExtMid -> p6HeaderColor
-                      isExtOnly -> if (ext.isDark) AccentTeal else AccentTealDark
+                      isExtOnly -> if (ext.isDark) AccentIndigo else AccentIndigoDark
                       else -> MaterialTheme.colorScheme.onSurface
                     },
                 )
                 if (isExtMid || isExtOnly) {
                   Text(
-                    text = if (isExtMid) "Ext★" else "Ext",
+                    text = if (isExtMid) strings["Ext★"] else strings["Ext"],
                     fontSize = 7.sp,
                     lineHeight = 8.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
-                    color = if (isExtOnly) (if (ext.isDark) AccentTeal else AccentTealDark) else p6HeaderColor,
+                    color = if (isExtOnly) (if (ext.isDark) AccentIndigo else AccentIndigoDark) else p6HeaderColor,
                   )
                 }
               }
@@ -489,11 +527,12 @@ fun LinePrefixPillButton(
   modifier: Modifier = Modifier,
 ) {
   val ext = LocalPilingColors.current
+  val strings = LocalAppStrings.current
   Surface(
     onClick = onClick,
     shape = RoundedCornerShape(10.dp),
-    color = AccentTeal.copy(alpha = if (ext.isDark) 0.16f else 0.14f),
-    border = BorderStroke(1.dp, AccentTeal.copy(alpha = 0.55f)),
+    color = AccentIndigo.copy(alpha = if (ext.isDark) 0.16f else 0.14f),
+    border = BorderStroke(1.dp, AccentIndigo.copy(alpha = 0.55f)),
     modifier = modifier.heightIn(min = 48.dp),
   ) {
     Row(
@@ -504,13 +543,13 @@ fun LinePrefixPillButton(
         text = linePrefix,
         style = MaterialTheme.typography.labelLarge,
         fontWeight = FontWeight.ExtraBold,
-        color = if (ext.isDark) AccentTeal else AccentTealDark,
+        color = if (ext.isDark) AccentIndigo else AccentIndigoDark,
       )
       Spacer(Modifier.width(3.dp))
       Icon(
         imageVector = Icons.Default.KeyboardArrowDown,
-        contentDescription = "تغيير حرف الصف",
-        tint = if (ext.isDark) AccentTeal else AccentTealDark,
+        contentDescription = strings["Change line prefix"],
+        tint = if (ext.isDark) AccentIndigo else AccentIndigoDark,
         modifier = Modifier.size(16.dp),
       )
     }
@@ -518,42 +557,43 @@ fun LinePrefixPillButton(
 }
 
 @Composable
-private fun ActionFilterChip(
+private fun ToolToggleSegment(
   label: String,
   selected: Boolean,
   icon: androidx.compose.ui.graphics.vector.ImageVector,
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  val ext = LocalPilingColors.current
   Surface(
     onClick = onClick,
-    shape = RoundedCornerShape(10.dp),
-    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
-    border =
-      BorderStroke(
-        width = 1.dp,
-        color = if (selected) MaterialTheme.colorScheme.primary else ext.lineBorder,
-      ),
-    shadowElevation = if (selected) 2.dp else 0.dp,
-    modifier = modifier.heightIn(min = 38.dp),
+    shape = RoundedCornerShape(9.dp),
+    color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+    shadowElevation = if (selected) 1.dp else 0.dp,
+    modifier = modifier.heightIn(min = 40.dp),
   ) {
     Row(
       verticalAlignment = Alignment.CenterVertically,
-      modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+      horizontalArrangement = Arrangement.Center,
+      modifier = Modifier.padding(horizontal = 3.dp, vertical = 6.dp),
     ) {
       Icon(
         imageVector = icon,
         contentDescription = null,
-        tint = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+        tint =
+          if (selected) MaterialTheme.colorScheme.onPrimary
+          else MaterialTheme.colorScheme.onSurface,
         modifier = Modifier.size(15.dp),
       )
-      Spacer(Modifier.width(4.dp))
+      Spacer(Modifier.width(3.dp))
       Text(
         text = label,
         style = MaterialTheme.typography.labelMedium,
-        color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+        fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
+        color =
+          if (selected) MaterialTheme.colorScheme.onPrimary
+          else MaterialTheme.colorScheme.onSurface,
         maxLines = 1,
+        softWrap = false,
         overflow = TextOverflow.Ellipsis,
       )
     }
@@ -572,11 +612,11 @@ fun BrandEmblem(modifier: Modifier = Modifier) {
     val r = w * 0.095f
     val pad = w * 0.29f
     val far = w - pad
-    drawCircle(color = AccentTeal, radius = r, center = Offset(pad, pad))
-    drawCircle(color = AccentTeal, radius = r, center = Offset(far, pad))
+    drawCircle(color = AccentIndigo, radius = r, center = Offset(pad, pad))
+    drawCircle(color = AccentIndigo, radius = r, center = Offset(far, pad))
     drawCircle(color = Color.White, radius = r * 1.15f, center = Offset(w / 2f, h / 2f))
-    drawCircle(color = AccentTeal, radius = r, center = Offset(pad, far))
-    drawCircle(color = AccentTeal, radius = r, center = Offset(far, far))
+    drawCircle(color = AccentIndigo, radius = r, center = Offset(pad, far))
+    drawCircle(color = AccentIndigo, radius = r, center = Offset(far, far))
   }
 }
 
@@ -589,6 +629,7 @@ fun BlockPickerDialog(
 ) {
   var query by remember { mutableStateOf("") }
   var onlyWithNotes by remember { mutableStateOf(false) }
+  val strings = LocalAppStrings.current
   val allBlocks = remember { (1..PilingConstants.BLOCKS).map { "B$it" } }
   val filtered =
     remember(query, onlyWithNotes, blockCommentCounts) {
@@ -602,13 +643,13 @@ fun BlockPickerDialog(
 
   AlertDialog(
     onDismissRequest = onDismiss,
-    title = { Text("اختر البلوك (B1 – B143)", style = MaterialTheme.typography.titleMedium) },
+    title = { Text(strings["Choose block (B1 – B143)"], style = MaterialTheme.typography.titleMedium) },
     text = {
       Column(modifier = Modifier.fillMaxWidth()) {
         OutlinedTextField(
           value = query,
           onValueChange = { query = it },
-          label = { Text("ابحث برقم البلوك (مثلاً 85)") },
+          label = { Text(strings["Search by block number (e.g. 85)"]) },
           leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
           singleLine = true,
           modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
@@ -618,13 +659,13 @@ fun BlockPickerDialog(
           modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
         ) {
           SegmentChoiceButton(
-            label = "الكل (143)",
+            label = strings["All (143)"],
             selected = !onlyWithNotes,
             onClick = { onlyWithNotes = false },
             modifier = Modifier.weight(1f),
           )
           SegmentChoiceButton(
-            label = "بها ملاحظات (${blockCommentCounts.size})",
+            label = strings.format("With notes (%1\$d)", blockCommentCounts.size),
             selected = onlyWithNotes,
             onClick = { onlyWithNotes = true },
             modifier = Modifier.weight(1f),
@@ -636,7 +677,7 @@ fun BlockPickerDialog(
             modifier = Modifier.fillMaxWidth().height(160.dp),
           ) {
             Text(
-              text = "لا توجد بلوكات مطابقة",
+              text = strings["No matching blocks"],
               style = MaterialTheme.typography.bodyMedium,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -663,7 +704,7 @@ fun BlockPickerDialog(
                     color =
                       when {
                         isSelected -> MaterialTheme.colorScheme.primary
-                        cnt > 0 -> AccentTeal
+                        cnt > 0 -> AccentIndigo
                         else -> MaterialTheme.colorScheme.outline
                       },
                   ),
@@ -687,7 +728,7 @@ fun BlockPickerDialog(
                       text = "$cnt",
                       fontSize = 9.5.sp,
                       fontWeight = FontWeight.Bold,
-                      color = if (isSelected) AccentTeal else AccentTealDark,
+                      color = if (isSelected) AccentIndigo else AccentIndigoDark,
                     )
                   }
                 }
@@ -698,7 +739,7 @@ fun BlockPickerDialog(
       }
     },
     confirmButton = {
-      TextButton(onClick = onDismiss) { Text("إغلاق") }
+      TextButton(onClick = onDismiss) { Text(strings["Close"]) }
     },
   )
 }
@@ -710,13 +751,14 @@ fun LinePrefixPickerDialog(
   onDismiss: () -> Unit,
 ) {
   var customInput by remember(currentPrefix) { mutableStateOf(currentPrefix) }
+  val strings = LocalAppStrings.current
   val alphabet = remember { ('A'..'Z').map { it.toString() } }
 
   AlertDialog(
     onDismissRequest = onDismiss,
     title = {
       Text(
-        text = "تغيير حرف الصف",
+        text = strings["Change line prefix"],
         style = MaterialTheme.typography.titleMedium,
         fontWeight = FontWeight.ExtraBold,
       )
@@ -724,7 +766,12 @@ fun LinePrefixPickerDialog(
     text = {
       Column(modifier = Modifier.fillMaxWidth()) {
         Text(
-          text = "اختر أي حرف للخطوط (${currentPrefix}1 – ${currentPrefix}${PilingConstants.LINES}) في الشاشات والتقارير:",
+          text = strings.format(
+            "Choose a letter for the lines (%1\$s1 – %2\$s%3\$d) in screens and reports:",
+            currentPrefix,
+            currentPrefix,
+            PilingConstants.LINES,
+          ),
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
           modifier = Modifier.padding(bottom = 10.dp),
@@ -740,7 +787,7 @@ fun LinePrefixPickerDialog(
             onValueChange = { raw ->
               if (raw.length <= 4) customInput = raw
             },
-            label = { Text("حرف مخصص") },
+            label = { Text(strings["Custom prefix"]) },
             singleLine = true,
             modifier = Modifier.weight(1f).testTag("custom_line_prefix_input"),
           )
@@ -759,7 +806,7 @@ fun LinePrefixPickerDialog(
               modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
             ) {
               Text(
-                text = "تطبيق",
+                text = strings["Apply"],
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onPrimary,
               )
@@ -808,12 +855,12 @@ fun LinePrefixPickerDialog(
     confirmButton = {
       if (!currentPrefix.equals(PilingConstants.DEFAULT_LINE_PREFIX, ignoreCase = true)) {
         TextButton(onClick = { onSelect(PilingConstants.DEFAULT_LINE_PREFIX) }) {
-          Text("إرجاع C")
+          Text(strings["Reset C"])
         }
       }
     },
     dismissButton = {
-      TextButton(onClick = onDismiss) { Text("إغلاق") }
+      TextButton(onClick = onDismiss) { Text(strings["Close"]) }
     },
   )
 }

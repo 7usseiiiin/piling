@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.domain.model.PilingConstants
 import com.example.domain.model.SiteDirections
+import com.example.ui.theme.LocalAppStrings
 import com.example.ui.theme.LocalPilingColors
 import com.example.ui.theme.StatusOkGreen
 
@@ -70,6 +71,7 @@ fun SiteDirectionsSheet(
 ) {
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
   val ext = LocalPilingColors.current
+  val strings = LocalAppStrings.current
   var draft by remember(currentDirections) { mutableStateOf(currentDirections) }
 
   ModalBottomSheet(
@@ -86,38 +88,15 @@ fun SiteDirectionsSheet(
           .padding(bottom = 16.dp)
           .testTag("site_directions_sheet")
     ) {
-      Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        modifier = Modifier.fillMaxWidth(),
-      ) {
-        Box(
-          contentAlignment = Alignment.Center,
-          modifier =
-            Modifier.size(40.dp)
-              .clip(RoundedCornerShape(12.dp))
-              .background(CompassBlue.copy(alpha = 0.14f)),
-        ) {
-          Icon(
-            imageVector = Icons.Default.Explore,
-            contentDescription = "تحديد الاتجاهات",
-            tint = CompassBlue,
-            modifier = Modifier.size(22.dp),
-          )
-        }
-        Column(modifier = Modifier.weight(1f)) {
-          Text(
-            text = "تحديد اتجاهات الموقع",
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.ExtraBold,
-          )
-          Text(
-            text = "حدد اتجاه ${linePrefix}1 واتجاه بايل P1 ليتم استنتاج باقي الاتجاهات وأسهم التحريك تلقائيًا في الشبكة والتقارير.",
-            style = MaterialTheme.typography.bodySmall,
-            color = ext.mutedText,
-          )
-        }
-      }
+      SheetHeader(
+        icon = Icons.Default.Explore,
+        title = strings["Set site directions"],
+        subtitle = strings.format(
+          "Set the direction of %1\$s1 and pile P1 so all other directions and movement arrows are inferred automatically in the grid and reports.",
+          linePrefix,
+        ),
+        accent = CompassBlue,
+      )
 
       Spacer(Modifier.height(14.dp))
 
@@ -127,30 +106,52 @@ fun SiteDirectionsSheet(
       Spacer(Modifier.height(14.dp))
 
       // 1. Line 1 orientation (West vs East)
+      SheetSectionLabel(text = strings.format("1 · Row start (%1\$s1)", linePrefix), accent = CompassBlue)
       Text(
-        text = "1. موقع بداية الصف (${linePrefix}1):",
-        style = MaterialTheme.typography.labelLarge,
-        fontWeight = FontWeight.ExtraBold,
-        modifier = Modifier.padding(bottom = 4.dp),
-      )
-      Text(
-        text = "بناءً على اختيارك، يصبح ${linePrefix}${PilingConstants.LINES} تلقائيًا في الجهة المقابلة (${draft.lineEndLabelAr()}).",
+        text = strings.format(
+          "Based on your choice, %1\$s%2\$d is automatically on the opposite side (%3\$s).",
+          linePrefix,
+          PilingConstants.LINES,
+          draft.dirLabel(draft.lineEndDir, strings.language),
+        ),
         style = MaterialTheme.typography.bodySmall,
         color = ext.mutedText,
         modifier = Modifier.padding(bottom = 8.dp),
       )
       Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
         DirectionChoiceTile(
-          title = "${linePrefix}1 غرب (W)",
-          subtitle = "${linePrefix}${PilingConstants.LINES} شرق · ↑ للغرب",
+          title = strings.format(
+            "%1\$s1 %2\$s (%3\$s)",
+            linePrefix,
+            draft.dirLabel("W", strings.language),
+            "W",
+          ),
+          subtitle = strings.format(
+            "%1\$s%2\$d %3\$s · ↑ %4\$s",
+            linePrefix,
+            PilingConstants.LINES,
+            draft.dirLabel("E", strings.language),
+            draft.dirLabel("W", strings.language),
+          ),
           selected = draft.normalizedLine1Dir == "W",
           accent = CompassBlue,
           onClick = { draft = draft.copy(line1Dir = "W") },
           modifier = Modifier.weight(1f).testTag("dir_line1_W"),
         )
         DirectionChoiceTile(
-          title = "${linePrefix}1 شرق (E)",
-          subtitle = "${linePrefix}${PilingConstants.LINES} غرب · ↑ للشرق",
+          title = strings.format(
+            "%1\$s1 %2\$s (%3\$s)",
+            linePrefix,
+            draft.dirLabel("E", strings.language),
+            "E",
+          ),
+          subtitle = strings.format(
+            "%1\$s%2\$d %3\$s · ↑ %4\$s",
+            linePrefix,
+            PilingConstants.LINES,
+            draft.dirLabel("W", strings.language),
+            draft.dirLabel("E", strings.language),
+          ),
           selected = draft.normalizedLine1Dir == "E",
           accent = CompassBlue,
           onClick = { draft = draft.copy(line1Dir = "E") },
@@ -161,30 +162,36 @@ fun SiteDirectionsSheet(
       Spacer(Modifier.height(14.dp))
 
       // 2. Pile 1 orientation (North vs South)
+      SheetSectionLabel(text = strings["2 · Pile P1 position within the row"], accent = CompassTeal)
       Text(
-        text = "2. موقع بايل P1 داخل الصف:",
-        style = MaterialTheme.typography.labelLarge,
-        fontWeight = FontWeight.ExtraBold,
-        modifier = Modifier.padding(bottom = 4.dp),
-      )
-      Text(
-        text = "بناءً على اختيارك، يصبح آخر بايل (P11/P12) تلقائيًا في ${draft.pileEndLabelAr()}.",
+        text = strings.format(
+          "Based on your choice, the last pile (P11/P12) is automatically %1\$s.",
+          draft.dirLabel(draft.pileEndDir, strings.language),
+        ),
         style = MaterialTheme.typography.bodySmall,
         color = ext.mutedText,
         modifier = Modifier.padding(bottom = 8.dp),
       )
       Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
         DirectionChoiceTile(
-          title = "P1 شمال (N)",
-          subtitle = "P11/P12 جنوب · ← شمال",
+          title = strings.format("P1 %1\$s (%2\$s)", draft.dirLabel("N", strings.language), "N"),
+          subtitle = strings.format(
+            "P11/P12 %1\$s · ← %2\$s",
+            draft.dirLabel("S", strings.language),
+            draft.dirLabel("N", strings.language),
+          ),
           selected = draft.normalizedPile1Dir == "N",
           accent = CompassTeal,
           onClick = { draft = draft.copy(pile1Dir = "N") },
           modifier = Modifier.weight(1f).testTag("dir_pile1_N"),
         )
         DirectionChoiceTile(
-          title = "P1 جنوب (S)",
-          subtitle = "P11/P12 شمال · ← جنوب",
+          title = strings.format("P1 %1\$s (%2\$s)", draft.dirLabel("S", strings.language), "S"),
+          subtitle = strings.format(
+            "P11/P12 %1\$s · ← %2\$s",
+            draft.dirLabel("N", strings.language),
+            draft.dirLabel("S", strings.language),
+          ),
           selected = draft.normalizedPile1Dir == "S",
           accent = CompassTeal,
           onClick = { draft = draft.copy(pile1Dir = "S") },
@@ -203,20 +210,35 @@ fun SiteDirectionsSheet(
       ) {
         Column(modifier = Modifier.padding(12.dp)) {
           Text(
-            text = "ملخص الاتجاهات المعتمدة:",
+            text = strings["Approved directions summary:"],
             style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.ExtraBold,
             color = CompassBlue,
           )
           Spacer(Modifier.height(4.dp))
           Text(
-            text = draft.fullSummaryAr(linePrefix),
+            text = strings.format(
+              "Rows: %1\$s1 %2\$s · %3\$s%4\$d %5\$s\nPiles: P1 %6\$s · P12 %7\$s",
+              linePrefix,
+              draft.dirLabel(draft.normalizedLine1Dir, strings.language),
+              linePrefix,
+              PilingConstants.LINES,
+              draft.dirLabel(draft.lineEndDir, strings.language),
+              draft.dirLabel(draft.normalizedPile1Dir, strings.language),
+              draft.dirLabel(draft.pileEndDir, strings.language),
+            ),
             style = MaterialTheme.typography.bodySmall,
             fontWeight = FontWeight.SemiBold,
           )
           Spacer(Modifier.height(3.dp))
           Text(
-            text = "أسهم الألاينمنت: ${draft.eastWestArrow("W")} تحريك للغرب · ${draft.eastWestArrow("E")} تحريك للشرق",
+            text = strings.format(
+              "Alignment arrows: %1\$s Move %2\$s · %3\$s Move %4\$s",
+              draft.eastWestArrow("W"),
+              draft.dirLabel("W", strings.language),
+              draft.eastWestArrow("E"),
+              draft.dirLabel("E", strings.language),
+            ),
             style = MaterialTheme.typography.labelSmall,
             color = ext.mutedText,
           )
@@ -238,7 +260,7 @@ fun SiteDirectionsSheet(
         shape = RoundedCornerShape(14.dp),
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("site_directions_save_button"),
       ) {
-        Text("حفظ الاتجاهات", fontWeight = FontWeight.ExtraBold)
+        Text(strings["Save directions"], fontWeight = FontWeight.ExtraBold)
       }
 
       Spacer(Modifier.height(8.dp))
@@ -251,14 +273,14 @@ fun SiteDirectionsSheet(
         ) {
           Icon(Icons.Default.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp))
           Spacer(Modifier.width(4.dp))
-          Text("الافتراضي")
+          Text(strings["Default"])
         }
         OutlinedButton(
           onClick = onDismiss,
           shape = RoundedCornerShape(14.dp),
           modifier = Modifier.weight(1f).heightIn(min = 48.dp),
         ) {
-          Text("إلغاء")
+          Text(strings["Cancel"])
         }
       }
     }
@@ -312,6 +334,7 @@ private fun SiteCompassBlueprintCard(
   linePrefix: String,
 ) {
   val ext = LocalPilingColors.current
+  val strings = LocalAppStrings.current
   Surface(
     shape = RoundedCornerShape(16.dp),
     color = MaterialTheme.colorScheme.background,
@@ -329,7 +352,12 @@ private fun SiteCompassBlueprintCard(
           border = BorderStroke(1.dp, CompassBlue.copy(alpha = 0.45f)),
         ) {
           Text(
-            text = "↑ ${linePrefix}1 · ${directions.line1LabelAr()} (${directions.normalizedLine1Dir})",
+            text = strings.format(
+              "↑ %1\$s1 · %2\$s (%3\$s)",
+              linePrefix,
+              directions.dirLabel(directions.normalizedLine1Dir, strings.language),
+              directions.normalizedLine1Dir,
+            ),
             style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.ExtraBold,
             color = CompassBlue,
@@ -350,7 +378,10 @@ private fun SiteCompassBlueprintCard(
             border = BorderStroke(1.dp, CompassTeal.copy(alpha = 0.4f)),
           ) {
             Text(
-              text = "← P1\n${directions.pile1LabelAr()}",
+              text = strings.format(
+                "← P1\n%1\$s",
+                directions.dirLabel(directions.normalizedPile1Dir, strings.language),
+              ),
               style = MaterialTheme.typography.labelSmall,
               fontWeight = FontWeight.Bold,
               color = CompassTeal,
@@ -386,7 +417,13 @@ private fun SiteCompassBlueprintCard(
               )
             }
             Text(
-              text = "مخطط الشبكة\n${directions.normalizedLine1Dir} ↔ ${directions.lineEndDir} | ${directions.normalizedPile1Dir} ↔ ${directions.pileEndDir}",
+              text = strings.format(
+                "Grid diagram\n%1\$s ↔ %2\$s | %3\$s ↔ %4\$s",
+                directions.normalizedLine1Dir,
+                directions.lineEndDir,
+                directions.normalizedPile1Dir,
+                directions.pileEndDir,
+              ),
               style = MaterialTheme.typography.labelSmall,
               fontSize = 10.sp,
               fontWeight = FontWeight.Bold,
@@ -401,7 +438,10 @@ private fun SiteCompassBlueprintCard(
             border = BorderStroke(1.dp, CompassTeal.copy(alpha = 0.4f)),
           ) {
             Text(
-              text = "P12 →\n${directions.pileEndLabelAr()}",
+              text = strings.format(
+                "P12 →\n%1\$s",
+                directions.dirLabel(directions.pileEndDir, strings.language),
+              ),
               style = MaterialTheme.typography.labelSmall,
               fontWeight = FontWeight.Bold,
               color = CompassTeal,
@@ -419,7 +459,13 @@ private fun SiteCompassBlueprintCard(
           border = BorderStroke(1.dp, CompassBlue.copy(alpha = 0.45f)),
         ) {
           Text(
-            text = "↓ ${linePrefix}${PilingConstants.LINES} · ${directions.lineEndLabelAr()} (${directions.lineEndDir})",
+            text = strings.format(
+              "↓ %1\$s%2\$d · %3\$s (%4\$s)",
+              linePrefix,
+              PilingConstants.LINES,
+              directions.dirLabel(directions.lineEndDir, strings.language),
+              directions.lineEndDir,
+            ),
             style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.ExtraBold,
             color = CompassBlue,

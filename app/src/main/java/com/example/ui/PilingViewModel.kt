@@ -36,17 +36,21 @@ import com.example.domain.model.ReportAppearanceConfig
 import com.example.domain.model.ReportMode
 import com.example.domain.model.SiteDirections
 import com.example.domain.model.SlopeRowData
+import com.example.ui.theme.stringsFor
 import java.io.File
 import java.io.FileOutputStream
 import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.UUID
 import kotlin.math.abs
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -76,9 +80,6 @@ data class PilingUiState(
   val rowCommentCounts: List<Int> = listOf(0, 0, 0, 0),
   val currentRowCells: Map<PointCoord, PileNotes> = emptyMap(),
   val currentRowActualSlopes: Map<Int, CenterSlopeActual> = emptyMap(),
-  val blockCellsByRow: Map<Int, Map<PointCoord, PileNotes>> = emptyMap(),
-  val blockActualSlopesByRow: Map<Int, Map<Int, CenterSlopeActual>> = emptyMap(),
-  val blockFixedSlopesByRow: Map<Int, SlopeRowData> = emptyMap(),
   val blockCommentCounts: Map<String, Int> = emptyMap(),
   val currentSlopeRow: SlopeRowData? = null,
   val importedBlocksCount: Int = 0,
@@ -248,15 +249,18 @@ class PilingViewModel(application: Application) : AndroidViewModel(application) 
         val mergedSlopes = arr[3] as Map<String, Map<Int, SlopeRowData>>
         val stats = arr[4] as Quad
         val inter = arr[5] as InteractionState
+        val visibleRowCounts =
+          (0..PilingConstants.ROWS).map { row ->
+            blockCells[row]?.entries?.count { (coord, notes) ->
+              settings.isLineVisible(coord.line) && !notes.isCompletelyEmpty()
+            } ?: 0
+          }
 
         PilingUiState(
           settings = settings,
-          rowCommentCounts = blockBundle.rowCounts,
+          rowCommentCounts = visibleRowCounts,
           currentRowCells = blockCells[settings.activeRow].orEmpty(),
           currentRowActualSlopes = blockActuals[settings.activeRow].orEmpty(),
-          blockCellsByRow = blockCells,
-          blockActualSlopesByRow = blockActuals,
-          blockFixedSlopesByRow = mergedSlopes[settings.activeBlock].orEmpty(),
           blockCommentCounts = stats.blockCounts,
           currentSlopeRow = mergedSlopes[settings.activeBlock]?.get(settings.activeRow),
           importedBlocksCount = stats.importedBlocks,
@@ -267,7 +271,11 @@ class PilingViewModel(application: Application) : AndroidViewModel(application) 
           totalReportsCount = stats.totalReportsCount,
           completedProjectsTodayCount = stats.completedProjectsTodayCount,
           dashboardMetrics =
-            PilingMath.computeBlockDashboardMetrics(blockCells, settings.centerByRow),
+            PilingMath.computeBlockDashboardMetrics(
+              blockCells,
+              settings.centerByRow,
+              settings.visibleExteriorLines,
+            ),
           activeFilter = inter.filter,
           activeCustomFilterId = inter.customFilterId,
           penMode = inter.pen,
@@ -278,7 +286,8 @@ class PilingViewModel(application: Application) : AndroidViewModel(application) 
           canUndo = inter.canUndo,
           isSettingsLoaded = true,
           hasExplicitStorageGrant = storage.hasExplicitStorageGrant(settings.storageTreeUri),
-          storageFolderLabel = storage.getFolderDisplayName(settings.storageTreeUri),
+          storageFolderLabel =
+            storage.getFolderDisplayName(settings.storageTreeUri, language = settings.language),
         )
       }
       .flowOn(Dispatchers.Default)
@@ -318,6 +327,30 @@ class PilingViewModel(application: Application) : AndroidViewModel(application) 
     val canUndo: Boolean,
   )
 
+  private suspend fun emitToast(
+    source: String,
+    vararg args: Any?,
+    isError: Boolean = false,
+    canUndo: Boolean = false,
+  ) {
+    val strings = stringsFor(uiState.value.settings.language)
+    _events.emit(UiEvent.Toast(strings.format(source, *args), isError, canUndo))
+  }
+
+  private fun reportModeLabel(mode: ReportMode, language: String): String = mode.label(language)
+
+  private fun scopeLabel(row: Int, language: String): String =
+    stringsFor(language).format("Row %d", row)
+
+  private fun localizedSiteSummary(directions: SiteDirections, linePrefix: String, language: String): String {
+    val line1 = if (language == "en") directions.dirLabelEn(directions.normalizedLine1Dir) else directions.line1LabelAr()
+    val pile1 = if (language == "en") directions.dirLabelEn(directions.normalizedPile1Dir) else directions.pile1LabelAr()
+    return "${linePrefix}1 $line1 · P1 $pile1"
+  }
+
+  private fun resolveReportTitle(config: ReportAppearanceConfig): String =
+    config.reportTitle.trim().ifEmpty { PdfReportGenerator.REPORT_BRAND_TITLE }
+
   private suspend fun pushUndoSnapshot() {
     val snap = repository.captureSnapshot()
     undoStack.addLast(snap)
@@ -331,7 +364,7 @@ class PilingViewModel(application: Application) : AndroidViewModel(application) 
       canUndoFlow.value = undoStack.isNotEmpty()
       repository.restoreSnapshot(snap)
       scheduleAutoPhoneBackup()
-      _events.emit(UiEvent.Toast("تم التراجع"))
+      emitToast("Undone")
     }
   }
 
@@ -368,6 +401,9 @@ class PilingViewModel(application: Application) : AndroidViewModel(application) 
               autoMoveComments = s.settings.autoMoveComments,
               autoAdjustOnSave = s.settings.autoAdjustOnSave,
               slopeArrowFlip = s.settings.slopeArrowFlip,
+              visibleRows = s.settings.visibleRows,
+              visibleExteriorLines = s.settings.visibleExteriorLines,
+              tJointLines = s.settings.tJointLines,
             )
           }
         val bytes = json.toByteArray(Charsets.UTF_8)
@@ -380,6 +416,7 @@ class PilingViewModel(application: Application) : AndroidViewModel(application) 
               row = s.settings.activeRow,
               treeUriString = s.settings.storageTreeUri,
               formattedTime = timeFmt,
+              language = s.settings.language,
             )
           }
         repository.replaceAutoBackupRecord(stored.fileEntity)
@@ -387,14 +424,17 @@ class PilingViewModel(application: Application) : AndroidViewModel(application) 
         stored
       }.onSuccess { stored ->
         if (showToast) {
-          val msg =
-            when {
-              stored.savedToTreeFolder ->
-                "تم الحفظ التلقائي في: ${storage.getFolderDisplayName(uiState.value.settings.storageTreeUri)}"
-              stored.savedToDownloads -> "تم الحفظ التلقائي في Downloads/PilingNotes"
-              else -> "تم الحفظ التلقائي داخل ذاكرة التطبيق"
+          when {
+            stored.savedToTreeFolder -> {
+              val current = uiState.value.settings
+              emitToast(
+                "Automatic backup saved to: %s",
+                storage.getFolderDisplayName(current.storageTreeUri, language = current.language),
+              )
             }
-          _events.emit(UiEvent.Toast(msg))
+            stored.savedToDownloads -> emitToast("Automatic backup saved to Downloads/PilingNotes")
+            else -> emitToast("Automatic backup saved in app storage")
+          }
         }
       }
     }
@@ -431,9 +471,7 @@ class PilingViewModel(application: Application) : AndroidViewModel(application) 
         performAutoPhoneBackupNow(showToast = true)
       } else {
         performAutoPhoneBackupNow(showToast = false)
-        _events.emit(
-          UiEvent.Toast("سيتم الحفظ داخل ذاكرة التطبيق؛ يمكنك منح الصلاحية من القائمة لاحقًا.")
-        )
+        emitToast("Saving will continue in app storage; you can grant permission from the menu later.")
       }
     }
   }
@@ -454,7 +492,7 @@ class PilingViewModel(application: Application) : AndroidViewModel(application) 
       if (enabled) {
         performAutoPhoneBackupNow(showToast = true)
       } else {
-        _events.emit(UiEvent.Toast("تم إيقاف النسخ التلقائي على الهاتف"))
+        emitToast("Automatic phone backup disabled")
       }
     }
   }
@@ -473,12 +511,81 @@ class PilingViewModel(application: Application) : AndroidViewModel(application) 
     }
   }
 
+  fun setRowVisible(row: Int, visible: Boolean) {
+    viewModelScope.launch {
+      val s = uiState.value.settings
+      val next = if (visible) s.visibleRows + row else s.visibleRows - row
+      if (next.isEmpty()) {
+        emitToast("At least one row must remain visible", isError = true)
+        return@launch
+      }
+      repository.setVisibleRows(next)
+      if (s.activeRow !in next) {
+        selectedPointsFlow.value = emptySet()
+        repository.setActiveRow(next.min())
+      }
+    }
+  }
+
+  fun setAllRowsVisible(visible: Boolean) {
+    viewModelScope.launch {
+      val next =
+        if (visible) setOf(1, 2, 3)
+        else setOf(1)
+      repository.setVisibleRows(next)
+      if (uiState.value.settings.activeRow !in next) {
+        selectedPointsFlow.value = emptySet()
+        repository.setActiveRow(next.first())
+      }
+    }
+  }
+
+  fun setExteriorLineVisible(line: Int, visible: Boolean) {
+    if (!PilingConstants.isExteriorLine(line)) return
+    val current = uiState.value.settings.visibleExteriorLines
+    updateVisibleExteriorLines(if (visible) current + line else current - line)
+  }
+
+  fun setAllExteriorLinesVisible(visible: Boolean) {
+    updateVisibleExteriorLines(
+      if (visible) PilingConstants.ALL_EXTERIOR_LINES else emptySet()
+    )
+  }
+
+  private fun updateVisibleExteriorLines(lines: Set<Int>) {
+    viewModelScope.launch {
+      repository.setVisibleExteriorLines(lines)
+      selectedPointsFlow.value =
+        selectedPointsFlow.value.filterNot { coord ->
+          PilingConstants.isExteriorLine(coord.line) && coord.line !in lines
+        }.toSet()
+      scheduleAutoPhoneBackup()
+    }
+  }
+
+  fun setTJointLine(line: Int, selected: Boolean) {
+    if (line !in 1..PilingConstants.LINES) return
+    val current = uiState.value.settings.tJointLines
+    updateTJointLines(if (selected) current + line else current - line)
+  }
+
+  fun setAllTJointLines(selected: Boolean) {
+    updateTJointLines(if (selected) (1..PilingConstants.LINES).toSet() else emptySet())
+  }
+
+  private fun updateTJointLines(lines: Set<Int>) {
+    viewModelScope.launch {
+      repository.setTJointLines(lines)
+      scheduleAutoPhoneBackup()
+    }
+  }
+
   fun setLinePrefix(rawPrefix: String) {
     val clean = PilingMath.normalizeLinePrefix(rawPrefix)
     viewModelScope.launch {
       repository.setLinePrefix(clean)
       scheduleAutoPhoneBackup()
-      _events.emit(UiEvent.Toast("تم تغيير حرف الصف إلى $clean"))
+      emitToast("Row prefix changed to %s", clean)
     }
   }
 
@@ -486,7 +593,7 @@ class PilingViewModel(application: Application) : AndroidViewModel(application) 
     viewModelScope.launch {
       repository.setReportAppearance(config)
       scheduleAutoPhoneBackup()
-      _events.emit(UiEvent.Toast("تم حفظ الألوان والعناوين وتطبيقها"))
+      emitToast("Colors and titles saved and applied")
     }
   }
 
@@ -499,8 +606,11 @@ class PilingViewModel(application: Application) : AndroidViewModel(application) 
     viewModelScope.launch {
       repository.setSiteDirections(normalized)
       scheduleAutoPhoneBackup()
-      val lp = uiState.value.settings.linePrefix
-      _events.emit(UiEvent.Toast("تم تحديث اتجاهات الموقع (${normalized.compactSummaryAr(lp)})"))
+      val settings = uiState.value.settings
+      emitToast(
+        "Site directions updated (%s)",
+        localizedSiteSummary(normalized, settings.linePrefix, settings.language),
+      )
     }
   }
 
@@ -521,7 +631,7 @@ class PilingViewModel(application: Application) : AndroidViewModel(application) 
     val cleanColor = PilingMath.normalizeHexColor(colorHex, "#0EA5E9")
     viewModelScope.launch {
       val current = uiState.value.settings.customCommentTypes
-      val newId = "custom_${System.currentTimeMillis()}"
+      val newId = "custom_${UUID.randomUUID()}"
       val updated =
         current +
           CustomCommentType(
@@ -532,7 +642,7 @@ class PilingViewModel(application: Application) : AndroidViewModel(application) 
           )
       repository.setCustomCommentTypes(updated)
       scheduleAutoPhoneBackup()
-      _events.emit(UiEvent.Toast("تمت إضافة كومنت: $cleanName"))
+      emitToast("Comment added: %s", cleanName)
     }
   }
 
@@ -550,7 +660,7 @@ class PilingViewModel(application: Application) : AndroidViewModel(application) 
         }
       repository.setCustomCommentTypes(updated)
       scheduleAutoPhoneBackup()
-      _events.emit(UiEvent.Toast("تم تعديل كومنت: $cleanName"))
+      emitToast("Comment updated: %s", cleanName)
     }
   }
 
@@ -561,27 +671,27 @@ class PilingViewModel(application: Application) : AndroidViewModel(application) 
       if (penCustomIdFlow.value == id) penCustomIdFlow.value = null
       repository.setCustomCommentTypes(updated)
       scheduleAutoPhoneBackup()
-      _events.emit(UiEvent.Toast("تم حذف الكومنت المخصص"))
+      emitToast("Custom comment deleted")
     }
   }
 
   fun updateBuiltInNoteTitle(type: NoteType, newTitle: String) {
     val clean = newTitle.trim()
+    val isDefault = clean.isEmpty() || clean == type.arabicName || clean == type.englishName
     viewModelScope.launch {
       val updated = uiState.value.settings.noteTypeTitles.toMutableMap()
-      if (clean.isEmpty() || clean == type.arabicName) {
+      if (isDefault) {
         updated.remove(type.key)
       } else {
         updated[type.key] = clean
       }
       repository.setNoteTypeTitles(updated)
       scheduleAutoPhoneBackup()
-      _events.emit(
-        UiEvent.Toast(
-          if (clean.isEmpty() || clean == type.arabicName) "تمت استعادة الاسم الافتراضي"
-          else "تم تعديل الاسم إلى: $clean"
-        )
-      )
+      if (isDefault) {
+        emitToast("Default name restored")
+      } else {
+        emitToast("Name changed to: %s", clean)
+      }
     }
   }
 
@@ -589,7 +699,7 @@ class PilingViewModel(application: Application) : AndroidViewModel(application) 
     viewModelScope.launch {
       repository.setNoteTypeTitles(emptyMap())
       scheduleAutoPhoneBackup()
-      _events.emit(UiEvent.Toast("تمت استعادة جميع أسماء الكومنتات الافتراضية"))
+      emitToast("All default comment names restored")
     }
   }
 
@@ -598,6 +708,10 @@ class PilingViewModel(application: Application) : AndroidViewModel(application) 
       val s = uiState.value.settings
       val targetLine = s.lastEditedLine
       if (targetLine !in 1..PilingConstants.LINES) return@launch
+      if (!s.isLineVisible(targetLine)) {
+        emitToast("Line %s is currently hidden", "${s.linePrefix}$targetLine", isError = true)
+        return@launch
+      }
       val targetBlock = s.lastEditedBlock.ifBlank { s.activeBlock }
       val targetRow = s.lastEditedRow.takeIf { it in 1..PilingConstants.ROWS } ?: s.activeRow
       selectedPointsFlow.value = emptySet()
@@ -647,6 +761,7 @@ class PilingViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun toggleLineSelection(line: Int) {
+    if (!uiState.value.settings.isLineVisible(line)) return
     val cols = PilingConstants.colsForLine(line)
     val coords = (1..cols).map { PointCoord(line, it) }
     val cur = selectedPointsFlow.value.toMutableSet()
@@ -657,7 +772,7 @@ class PilingViewModel(application: Application) : AndroidViewModel(application) 
   fun toggleColSelection(col: Int) {
     val coords =
       (1..PilingConstants.LINES)
-        .filter { col <= PilingConstants.colsForLine(it) }
+        .filter { uiState.value.settings.isLineVisible(it) && col <= PilingConstants.colsForLine(it) }
         .map { PointCoord(it, col) }
     if (coords.isEmpty()) return
     val cur = selectedPointsFlow.value.toMutableSet()
@@ -666,9 +781,11 @@ class PilingViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun selectAllPoints() {
+    val visibleLines =
+      (1..PilingConstants.LINES).filter { uiState.value.settings.isLineVisible(it) }
     val all = buildSet {
-      for (l in 1..PilingConstants.LINES) {
-        for (c in 1..PilingConstants.colsForLine(l)) add(PointCoord(l, c))
+      for (line in visibleLines) {
+        for (col in 1..PilingConstants.colsForLine(line)) add(PointCoord(line, col))
       }
     }
     selectedPointsFlow.value = all
@@ -682,7 +799,7 @@ class PilingViewModel(application: Application) : AndroidViewModel(application) 
     viewModelScope.launch {
       val next = !uiState.value.settings.fieldMode
       repository.setFieldMode(next)
-      _events.emit(UiEvent.Toast(if (next) "الوضع الميداني مفعّل" else "عاد الوضع العادي"))
+      if (next) emitToast("Field mode enabled") else emitToast("Normal mode restored")
     }
   }
 
@@ -697,15 +814,11 @@ class PilingViewModel(application: Application) : AndroidViewModel(application) 
       val next = s.settings.centerByRow.toMutableMap()
       if (col < 0) next.remove(row) else next[row] = col.coerceIn(0, PilingConstants.MAX_COLS)
       repository.setCenterByRow(next)
-      _events.emit(
-        UiEvent.Toast(
-          when {
-            col < 0 -> "Row $row: السنتر الافتراضي (P6/P7)"
-            col == 0 -> "Row $row: أُلغي السنتر — كل البايلات عادية"
-            else -> "Row $row: السنتر P$col"
-          }
-        )
-      )
+      when {
+        col < 0 -> emitToast("Row %1\$d: default center (P6/P7)", row)
+        col == 0 -> emitToast("Row %1\$d: center disabled — all piles are regular", row)
+        else -> emitToast("Row %1\$d: center P%2\$d", row, col)
+      }
     }
   }
 
@@ -743,7 +856,7 @@ class PilingViewModel(application: Application) : AndroidViewModel(application) 
     viewModelScope.launch {
       val next = !uiState.value.settings.slopeArrowFlip
       repository.setSlopeArrowFlip(next)
-      _events.emit(UiEvent.Toast(if (next) "تم عكس اتجاه سهم الميل" else "عاد اتجاه سهم الميل"))
+      if (next) emitToast("Slope arrow direction reversed") else emitToast("Slope arrow direction restored")
     }
   }
 
@@ -786,7 +899,7 @@ class PilingViewModel(application: Application) : AndroidViewModel(application) 
       repository.setLastEditedLocation(s.settings.activeBlock, s.settings.activeRow, coord.line)
       scheduleAutoPhoneBackup()
       if (!silent) {
-        _events.emit(UiEvent.Toast("تم الحفظ", canUndo = true))
+        emitToast("Saved", canUndo = true)
       }
     }
   }
@@ -813,7 +926,7 @@ class PilingViewModel(application: Application) : AndroidViewModel(application) 
       }
       repository.setLastEditedLocation(s.settings.activeBlock, s.settings.activeRow, coord.line)
       scheduleAutoPhoneBackup()
-      _events.emit(UiEvent.Toast("تم مسح النقطة", canUndo = true))
+      emitToast("Point cleared", canUndo = true)
     }
   }
 
@@ -824,7 +937,7 @@ class PilingViewModel(application: Application) : AndroidViewModel(application) 
       val types = templateNotes.activeNoteTypes()
       val customIds = templateNotes.customNotes.keys
       if (selected.isEmpty() || (types.isEmpty() && customIds.isEmpty())) {
-        _events.emit(UiEvent.Toast("اختر ملاحظة أولًا", isError = true))
+        emitToast("Select a note first", isError = true)
         return@launch
       }
       pushUndoSnapshot()
@@ -854,10 +967,11 @@ class PilingViewModel(application: Application) : AndroidViewModel(application) 
       repository.setLastEditedLocation(s.settings.activeBlock, s.settings.activeRow, lastLine)
       selectedPointsFlow.value = emptySet()
       scheduleAutoPhoneBackup()
-      val msg =
-        if (removeSelectedTypes) "تمت الإزالة من ${selected.size} نقطة"
-        else "تم التطبيق على ${selected.size} نقطة"
-      _events.emit(UiEvent.Toast(msg, canUndo = true))
+      if (removeSelectedTypes) {
+        emitToast("Removed from %d points", selected.size, canUndo = true)
+      } else {
+        emitToast("Applied to %d points", selected.size, canUndo = true)
+      }
     }
   }
 
@@ -942,10 +1056,11 @@ class PilingViewModel(application: Application) : AndroidViewModel(application) 
       scheduleAutoPhoneBackup()
       if (showToast) {
         val lineCode = PilingMath.formatLineCode(line, s.settings.linePrefix)
-        val msg =
-          if (insertedCount > 0) "تم حفظ $lineCode وإضافة $insertedCount كومنت تحريك تلقائيًا"
-          else "تم حفظ $lineCode"
-        _events.emit(UiEvent.Toast(msg))
+        if (insertedCount > 0) {
+          emitToast("Saved %1\$s and added %2\$d automatic movement comments", lineCode, insertedCount)
+        } else {
+          emitToast("Saved %s", lineCode)
+        }
       }
     }
   }
@@ -966,9 +1081,7 @@ class PilingViewModel(application: Application) : AndroidViewModel(application) 
         } else {
           val numVal = PilingMath.parseNum(vStr)
           if (numVal == null) {
-            _events.emit(
-              UiEvent.Toast("قيمة غير صحيحة في P$c → P${c + 1}", isError = true)
-            )
+            emitToast("Invalid value in P%1\$d → P%2\$d", c, c + 1, isError = true)
             return@launch
           }
           vals.add(numVal)
@@ -976,7 +1089,7 @@ class PilingViewModel(application: Application) : AndroidViewModel(application) 
         }
       }
       if (filledCount == 0) {
-        _events.emit(UiEvent.Toast("أدخل مسافة واحدة على الأقل أولًا", isError = true))
+        emitToast("Enter at least one distance first", isError = true)
         return@launch
       }
 
@@ -986,17 +1099,15 @@ class PilingViewModel(application: Application) : AndroidViewModel(application) 
           lim != null && (PilingMath.parseNum(lim.min) != null || PilingMath.parseNum(lim.max) != null)
         }
       if (!hasLimits) {
-        _events.emit(UiEvent.Toast("حدد الحدود الدنيا والعليا أولًا من ⚙ الحدود", isError = true))
+        emitToast("Set minimum and maximum limits first from ⚙ Limits", isError = true)
         return@launch
       }
 
       val moves = PilingMath.solvePartialLineMoves(vals, limits, colsCount = colsCount, midCol = midCol)
       if (moves == null) {
-        _events.emit(
-          UiEvent.Toast(
-            "تعذر الوصول إلى الحدود ضمن نطاق التحريك المسموح (±30 سم). راجع القياسات والحدود.",
-            isError = true,
-          )
+        emitToast(
+          "Could not reach the limits within the allowed movement range (±30 cm). Check the measurements and limits.",
+          isError = true,
         )
         return@launch
       }
@@ -1026,7 +1137,7 @@ class PilingViewModel(application: Application) : AndroidViewModel(application) 
           }
           val mm = moves[c]
           val cm = mm / 10.0
-          if (abs(cm) >= 0.05) {
+          if (s.settings.autoMoveComments && abs(cm) >= 0.05 && current.dist == null) {
             val dir = PilingMath.moveDirectionCode(mm, s.settings.siteDirections)
             current =
               current.copy(
@@ -1048,13 +1159,12 @@ class PilingViewModel(application: Application) : AndroidViewModel(application) 
       repository.setLastEditedLocation(s.settings.activeBlock, s.settings.activeRow, line)
       scheduleAutoPhoneBackup()
       if (insertedCount == 0) {
-        _events.emit(UiEvent.Toast("✓ جميع المسافات المدخلة ضمن الحدود؛ لا يلزم تحريك"))
+        emitToast("✓ All entered distances are within limits; no movement is needed")
       } else {
-        _events.emit(
-          UiEvent.Toast(
-            "تم إدراج $insertedCount كومنت تحريك. يمكنك فتح كل بايل وتعديل المقدار أو الاتجاه.",
-            canUndo = true,
-          )
+        emitToast(
+          "Inserted %1\$d movement comments. Open each pile to adjust the amount or direction.",
+          insertedCount,
+          canUndo = true,
         )
       }
     }
@@ -1066,7 +1176,11 @@ class PilingViewModel(application: Application) : AndroidViewModel(application) 
   ) {
     viewModelScope.launch {
       var swapped = 0
-      suspend fun cleanScope(raw: Map<Int, DistanceLimit>, maxGap: Int, scopeName: String): Map<Int, DistanceLimit>? {
+      suspend fun cleanScope(
+        raw: Map<Int, DistanceLimit>,
+        maxGap: Int,
+        scopeSource: String,
+      ): Map<Int, DistanceLimit>? {
         val clean = mutableMapOf<Int, DistanceLimit>()
         for (g in 1..maxGap) {
           val lim = raw[g] ?: continue
@@ -1075,7 +1189,8 @@ class PilingViewModel(application: Application) : AndroidViewModel(application) 
           val a = PilingMath.parseNum(m1)
           val b = PilingMath.parseNum(m2)
           if ((m1.isNotEmpty() && a == null) || (m2.isNotEmpty() && b == null)) {
-            _events.emit(UiEvent.Toast("قيمة غير صحيحة في $scopeName P$g", isError = true))
+            val scopeName = stringsFor(uiState.value.settings.language)[scopeSource]
+            emitToast("Invalid value in %s P%d", scopeName, g, isError = true)
             return null
           }
           if (a != null && b != null && a > b) {
@@ -1091,14 +1206,16 @@ class PilingViewModel(application: Application) : AndroidViewModel(application) 
         return clean
       }
 
-      val cleanStandard = cleanScope(rawLimits, PilingConstants.COLS - 1, "باقي الصفوف") ?: return@launch
+      val cleanStandard = cleanScope(rawLimits, PilingConstants.COLS - 1, "Other rows") ?: return@launch
       val cleanExterior = cleanScope(rawExteriorLimits, PilingConstants.EXTERIOR_COLS - 1, "Exterior") ?: return@launch
       repository.setDistanceLimits(cleanStandard)
       repository.setExteriorDistanceLimits(cleanExterior)
       scheduleAutoPhoneBackup()
-      _events.emit(
-        UiEvent.Toast(if (swapped > 0) "تم الحفظ (رُتّب $swapped زوج)" else "تم حفظ حدود باقي الصفوف و Exterior")
-      )
+      if (swapped > 0) {
+        emitToast("Saved (reordered %d pairs)", swapped)
+      } else {
+        emitToast("Distance limits for other rows and Exterior saved")
+      }
     }
   }
 
@@ -1109,7 +1226,7 @@ class PilingViewModel(application: Application) : AndroidViewModel(application) 
       repository.wipeRow(s.settings.activeBlock, s.settings.activeRow)
       selectedPointsFlow.value = emptySet()
       scheduleAutoPhoneBackup()
-      _events.emit(UiEvent.Toast("تم مسح بيانات Row ${s.settings.activeRow}", canUndo = true))
+      emitToast("Cleared data for Row %d", s.settings.activeRow, canUndo = true)
     }
   }
 
@@ -1137,18 +1254,28 @@ class PilingViewModel(application: Application) : AndroidViewModel(application) 
                   customCommentTypes = s.settings.customCommentTypes,
                   noteTypeTitles = s.settings.noteTypeTitles,
                   siteDirections = s.settings.siteDirections,
+                  centerByRow = s.settings.centerByRow,
+                  hiddenReportNoteKeys = s.settings.hiddenReportNoteKeys,
+                  hiddenReportCustomIds = s.settings.hiddenReportCustomIds,
+                  visibleExteriorLines = s.settings.visibleExteriorLines,
+                  tJointLines = s.settings.tJointLines,
+                  language = s.settings.language,
                 ) ?: return@withContext emptyList()
               renderPdfToBitmaps(pdfBytes)
             }
           _previewBitmaps.value = bitmaps
+        } catch (ce: CancellationException) {
+          throw ce
+        } catch (_: Exception) {
+          _previewBitmaps.value = emptyList()
         } finally {
-          _isBusyPreview.value = false
+          if (isActive) _isBusyPreview.value = false
         }
       }
   }
 
   private fun renderPdfToBitmaps(pdfBytes: ByteArray): List<Bitmap> {
-    val tmp = File(getApplication<Application>().cacheDir, "preview_tmp.pdf")
+    val tmp = File(getApplication<Application>().cacheDir, "preview_${UUID.randomUUID()}.pdf")
     FileOutputStream(tmp).use { it.write(pdfBytes) }
     val pfd = ParcelFileDescriptor.open(tmp, ParcelFileDescriptor.MODE_READ_ONLY)
     val renderer = PdfRenderer(pfd)
@@ -1163,6 +1290,9 @@ class PilingViewModel(application: Application) : AndroidViewModel(application) 
         page.close()
         list.add(bmp)
       }
+    } catch (e: Throwable) {
+      list.forEach { if (!it.isRecycled) it.recycle() }
+      throw e
     } finally {
       renderer.close()
       pfd.close()
@@ -1195,10 +1325,13 @@ class PilingViewModel(application: Application) : AndroidViewModel(application) 
               centerByRow = s.settings.centerByRow,
               hiddenReportNoteKeys = s.settings.hiddenReportNoteKeys,
               hiddenReportCustomIds = s.settings.hiddenReportCustomIds,
+              visibleExteriorLines = s.settings.visibleExteriorLines,
+              tJointLines = s.settings.tJointLines,
+              language = s.settings.language,
             )
           }
         if (bytes == null) {
-          _events.emit(UiEvent.Toast("لا توجد ملاحظات في Row ${s.settings.activeRow}"))
+          emitToast("No notes in Row %d", s.settings.activeRow)
           return@launch
         }
         val prefix =
@@ -1207,9 +1340,19 @@ class PilingViewModel(application: Application) : AndroidViewModel(application) 
             ReportMode.MATRIX -> "Piling_Matrix_"
             ReportMode.DISTANCES -> "Piling_Distances_"
             ReportMode.CIRCLES -> "Piling_Circles_"
+            ReportMode.SUMMARY -> "Piling_Summary_"
+            ReportMode.ISSUES -> "Piling_Issues_"
           }
-        val fileName = "${prefix}${s.settings.activeBlock}_R${s.settings.activeRow}_${PilingMath.todayFormatted()}.pdf"
-        val title = "${mode.label} (${s.settings.activeBlock} - R${s.settings.activeRow})"
+        val scopeTag = "R${s.settings.activeRow}"
+        val fileName = "${prefix}${s.settings.activeBlock}_${scopeTag}_${PilingMath.todayFormatted()}.pdf"
+        val titleLanguage = uiState.value.settings.language
+        val title =
+          stringsFor(titleLanguage).format(
+            "%s (%s - %s)",
+            reportModeLabel(mode, titleLanguage),
+            s.settings.activeBlock,
+            scopeLabel(s.settings.activeRow, titleLanguage),
+          )
         val stored =
           withContext(Dispatchers.IO) {
             storage.saveBytesToPhoneStorage(
@@ -1224,8 +1367,7 @@ class PilingViewModel(application: Application) : AndroidViewModel(application) 
             )
           }
         repository.recordSavedFile(stored.fileEntity)
-        val resolvedTitle =
-          s.settings.reportAppearance.reportTitle.trim().ifEmpty { PdfReportGenerator.REPORT_BRAND_TITLE }
+        val resolvedTitle = resolveReportTitle(s.settings.reportAppearance)
         val reportSummary =
           PilingMath.buildTextReport(
             block = s.settings.activeBlock,
@@ -1238,29 +1380,39 @@ class PilingViewModel(application: Application) : AndroidViewModel(application) 
             customCommentTypes = s.settings.customCommentTypes,
             noteTypeTitles = s.settings.noteTypeTitles,
             siteDirections = s.settings.siteDirections,
+            visibleExteriorLines = s.settings.visibleExteriorLines,
+            tJointLines = s.settings.tJointLines,
+            language = s.settings.language,
           )
+        val noteCount =
+          s.currentRowCells.entries.count { (coord, notes) ->
+            s.settings.isLineVisible(coord.line) && notes.hasAnyComment()
+          }
         repository.saveReportSnapshot(
           ReportSnapshotEntity(
             reportTitle = resolvedTitle,
             block = s.settings.activeBlock,
             row = s.settings.activeRow,
-            scopeLabel = "Row ${s.settings.activeRow}",
+            scopeLabel = scopeLabel(s.settings.activeRow, uiState.value.settings.language),
             modeKey = mode.key,
             reportText = reportSummary,
-            noteCount = s.currentRowCells.values.count { it.hasAnyComment() },
+            noteCount = noteCount,
             createdAt = System.currentTimeMillis(),
           )
         )
         if (shareAfter) {
           storage.shareFileUri(stored.shareUri, "application/pdf", title)
         } else {
-          val msg =
-            if (stored.savedToDownloads) "تم حفظ PDF في Downloads/PilingNotes"
-            else "تم حفظ PDF داخل ملفات التطبيق"
-          _events.emit(UiEvent.Toast(msg))
+          if (stored.savedToDownloads) {
+            emitToast("PDF saved to Downloads/PilingNotes")
+          } else {
+            emitToast("PDF saved in app storage")
+          }
         }
+      } catch (ce: CancellationException) {
+        throw ce
       } catch (_: Exception) {
-        _events.emit(UiEvent.Toast("تعذر إنشاء ملف PDF", isError = true))
+        emitToast("Could not create PDF file", isError = true)
       } finally {
         _isBusyExport.value = false
       }
@@ -1291,10 +1443,13 @@ class PilingViewModel(application: Application) : AndroidViewModel(application) 
               centerByRow = s.settings.centerByRow,
               hiddenReportNoteKeys = s.settings.hiddenReportNoteKeys,
               hiddenReportCustomIds = s.settings.hiddenReportCustomIds,
+              visibleExteriorLines = s.settings.visibleExteriorLines,
+              tJointLines = s.settings.tJointLines,
+              language = s.settings.language,
             )
           }
         if (bytes == null) {
-          _events.emit(UiEvent.Toast("لا توجد ملاحظات في Row ${s.settings.activeRow}"))
+          emitToast("No notes in Row %d", s.settings.activeRow)
           return@launch
         }
         val prefix =
@@ -1303,10 +1458,20 @@ class PilingViewModel(application: Application) : AndroidViewModel(application) 
             ReportMode.MATRIX -> "Piling_Matrix_HD_"
             ReportMode.DISTANCES -> "Piling_Distances_HD_"
             ReportMode.CIRCLES -> "Piling_Circles_HD_"
+            ReportMode.SUMMARY -> "Piling_Summary_HD_"
+            ReportMode.ISSUES -> "Piling_Issues_HD_"
           }
+        val scopeTag = "R${s.settings.activeRow}"
         val fileName =
-          "${prefix}${s.settings.activeBlock}_R${s.settings.activeRow}_${PilingMath.todayFormatted()}.png"
-        val title = "صورة HD · ${mode.label} (${s.settings.activeBlock} - R${s.settings.activeRow})"
+          "${prefix}${s.settings.activeBlock}_${scopeTag}_${PilingMath.todayFormatted()}.png"
+        val titleLanguage = uiState.value.settings.language
+        val title =
+          stringsFor(titleLanguage).format(
+            "HD image · %s (%s - %s)",
+            reportModeLabel(mode, titleLanguage),
+            s.settings.activeBlock,
+            scopeLabel(s.settings.activeRow, titleLanguage),
+          )
         val stored =
           withContext(Dispatchers.IO) {
             storage.saveBytesToPhoneStorage(
@@ -1324,13 +1489,16 @@ class PilingViewModel(application: Application) : AndroidViewModel(application) 
         if (shareAfter) {
           storage.shareFileUri(stored.shareUri, "image/png", title)
         } else {
-          val msg =
-            if (stored.savedToDownloads) "تم حفظ الصورة عالية الدقة في الصور (Pictures/PilingNotes)"
-            else "تم حفظ الصورة عالية الدقة داخل ملفات التطبيق"
-          _events.emit(UiEvent.Toast(msg))
+          if (stored.savedToDownloads) {
+            emitToast("High-resolution image saved to Pictures/PilingNotes")
+          } else {
+            emitToast("High-resolution image saved in app storage")
+          }
         }
+      } catch (ce: CancellationException) {
+        throw ce
       } catch (_: Exception) {
-        _events.emit(UiEvent.Toast("تعذر إنشاء الصورة عالية الجودة", isError = true))
+        emitToast("Could not create high-resolution image", isError = true)
       } finally {
         _isBusyExport.value = false
       }
@@ -1338,7 +1506,6 @@ class PilingViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun saveReportSnapshotToRoom(
-    scopeFullBlock: Boolean,
     mode: ReportMode,
     reportText: String,
     showToast: Boolean = true,
@@ -1346,20 +1513,17 @@ class PilingViewModel(application: Application) : AndroidViewModel(application) 
     viewModelScope.launch {
       val s = uiState.value
       val noteCount =
-        if (scopeFullBlock) {
-          s.blockCellsByRow.values.sumOf { rowMap -> rowMap.values.count { it.hasAnyComment() } }
-        } else {
-          s.currentRowCells.values.count { it.hasAnyComment() }
+        s.currentRowCells.entries.count { (coord, notes) ->
+          s.settings.isLineVisible(coord.line) && notes.hasAnyComment()
         }
-      val scopeLabel = if (scopeFullBlock) "R1–R3" else "Row ${s.settings.activeRow}"
-      val resolvedTitle =
-        s.settings.reportAppearance.reportTitle.trim().ifEmpty { PdfReportGenerator.REPORT_BRAND_TITLE }
+      val resolvedScopeLabel = scopeLabel(s.settings.activeRow, s.settings.language)
+      val resolvedTitle = resolveReportTitle(s.settings.reportAppearance)
       repository.saveReportSnapshot(
         ReportSnapshotEntity(
           reportTitle = resolvedTitle,
           block = s.settings.activeBlock,
           row = s.settings.activeRow,
-          scopeLabel = scopeLabel,
+          scopeLabel = resolvedScopeLabel,
           modeKey = mode.key,
           reportText = reportText,
           noteCount = noteCount,
@@ -1367,7 +1531,7 @@ class PilingViewModel(application: Application) : AndroidViewModel(application) 
         )
       )
       if (showToast) {
-        _events.emit(UiEvent.Toast("تم حفظ تقرير $resolvedTitle في قاعدة البيانات"))
+        emitToast("Report %s saved to the database", resolvedTitle)
       }
     }
   }
@@ -1375,7 +1539,7 @@ class PilingViewModel(application: Application) : AndroidViewModel(application) 
   fun deleteReportSnapshot(id: Long) {
     viewModelScope.launch {
       repository.deleteReportSnapshot(id)
-      _events.emit(UiEvent.Toast("تم حذف التقرير المحفوظ"))
+      emitToast("Saved report deleted")
     }
   }
 
@@ -1398,17 +1562,22 @@ class PilingViewModel(application: Application) : AndroidViewModel(application) 
             customCommentTypes = s.settings.customCommentTypes,
             noteTypeTitles = s.settings.noteTypeTitles,
             siteDirections = s.settings.siteDirections,
+            centerByRow = s.settings.centerByRow,
+            hiddenReportNoteKeys = s.settings.hiddenReportNoteKeys,
+            hiddenReportCustomIds = s.settings.hiddenReportCustomIds,
+            visibleExteriorLines = s.settings.visibleExteriorLines,
+            tJointLines = s.settings.tJointLines,
+            language = s.settings.language,
           )
         }
       if (bytes == null) {
-        _events.emit(UiEvent.Toast("لا توجد ملاحظات في Row ${s.settings.activeRow}"))
+        emitToast("No notes in Row %d", s.settings.activeRow)
         return@launch
       }
       runCatching {
         withContext(Dispatchers.IO) { storage.writeBytesToSafUri(uri, bytes) }
       }.onSuccess {
-        val resolvedTitle =
-          s.settings.reportAppearance.reportTitle.trim().ifEmpty { PdfReportGenerator.REPORT_BRAND_TITLE }
+        val resolvedTitle = resolveReportTitle(s.settings.reportAppearance)
         val reportSummary =
           PilingMath.buildTextReport(
             block = s.settings.activeBlock,
@@ -1421,22 +1590,29 @@ class PilingViewModel(application: Application) : AndroidViewModel(application) 
             customCommentTypes = s.settings.customCommentTypes,
             noteTypeTitles = s.settings.noteTypeTitles,
             siteDirections = s.settings.siteDirections,
+            visibleExteriorLines = s.settings.visibleExteriorLines,
+            tJointLines = s.settings.tJointLines,
+            language = s.settings.language,
           )
+        val noteCount =
+          s.currentRowCells.entries.count { (coord, notes) ->
+            s.settings.isLineVisible(coord.line) && notes.hasAnyComment()
+          }
         repository.saveReportSnapshot(
           ReportSnapshotEntity(
             reportTitle = resolvedTitle,
             block = s.settings.activeBlock,
             row = s.settings.activeRow,
-            scopeLabel = "Row ${s.settings.activeRow}",
+            scopeLabel = scopeLabel(s.settings.activeRow, uiState.value.settings.language),
             modeKey = mode.key,
             reportText = reportSummary,
-            noteCount = s.currentRowCells.values.count { it.hasAnyComment() },
+            noteCount = noteCount,
             createdAt = System.currentTimeMillis(),
           )
         )
-        _events.emit(UiEvent.Toast("تم حفظ PDF في الموقع المختار على الهاتف"))
+        emitToast("PDF saved to the selected phone location")
       }.onFailure {
-        _events.emit(UiEvent.Toast("تعذر حفظ الملف", isError = true))
+        emitToast("Could not save file", isError = true)
       }
     }
   }
@@ -1464,21 +1640,29 @@ class PilingViewModel(application: Application) : AndroidViewModel(application) 
               autoMoveComments = s.settings.autoMoveComments,
               autoAdjustOnSave = s.settings.autoAdjustOnSave,
               slopeArrowFlip = s.settings.slopeArrowFlip,
+              visibleRows = s.settings.visibleRows,
+              visibleExteriorLines = s.settings.visibleExteriorLines,
+              tJointLines = s.settings.tJointLines,
             )
           }
         val bytes = json.toByteArray(Charsets.UTF_8)
         val fileName = "Piling_Backup_${PilingMath.todayFormatted()}.json"
         if (customUri != null) {
           withContext(Dispatchers.IO) { storage.writeBytesToSafUri(customUri, bytes) }
-          _events.emit(UiEvent.Toast("تم حفظ النسخة الاحتياطية على الهاتف"))
+          emitToast("Backup saved to phone")
         } else {
+          val titleLanguage = uiState.value.settings.language
           val stored =
             withContext(Dispatchers.IO) {
               storage.saveBytesToPhoneStorage(
                 bytes = bytes,
                 fileName = fileName,
                 mimeType = "application/json",
-                title = "نسخة احتياطية كاملة (${PilingMath.todayFormatted()})",
+                title =
+                  stringsFor(titleLanguage).format(
+                    "Full backup (%s)",
+                    PilingMath.todayFormatted(),
+                  ),
                 fileType = "BACKUP",
                 block = s.settings.activeBlock,
                 row = s.settings.activeRow,
@@ -1486,13 +1670,14 @@ class PilingViewModel(application: Application) : AndroidViewModel(application) 
               )
             }
           repository.recordSavedFile(stored.fileEntity)
-          val msg =
-            if (stored.savedToDownloads) "تم حفظ النسخة الاحتياطية في Downloads/PilingNotes"
-            else "تم حفظ النسخة الاحتياطية على الهاتف"
-          _events.emit(UiEvent.Toast(msg))
+          if (stored.savedToDownloads) {
+            emitToast("Backup saved to Downloads/PilingNotes")
+          } else {
+            emitToast("Backup saved to phone")
+          }
         }
       } catch (_: Exception) {
-        _events.emit(UiEvent.Toast("تعذر تصدير النسخة الاحتياطية", isError = true))
+        emitToast("Could not export backup", isError = true)
       }
     }
   }
@@ -1505,9 +1690,9 @@ class PilingViewModel(application: Application) : AndroidViewModel(application) 
         withContext(Dispatchers.IO) { repository.importFullBackupJson(text) }
         selectedPointsFlow.value = emptySet()
         scheduleAutoPhoneBackup()
-        _events.emit(UiEvent.Toast("تمت استعادة النسخة الاحتياطية بنجاح"))
+        emitToast("Backup restored successfully")
       } catch (_: Exception) {
-        _events.emit(UiEvent.Toast("ملف النسخة الاحتياطية غير صالح", isError = true))
+        emitToast("Invalid backup file", isError = true)
       }
     }
   }
@@ -1524,9 +1709,9 @@ class PilingViewModel(application: Application) : AndroidViewModel(application) 
         withContext(Dispatchers.IO) { repository.importFullBackupJson(text) }
         selectedPointsFlow.value = emptySet()
         scheduleAutoPhoneBackup()
-        _events.emit(UiEvent.Toast("تمت استعادة النسخة المحفوظة بنجاح"))
+        emitToast("Saved backup restored successfully")
       } catch (_: Exception) {
-        _events.emit(UiEvent.Toast("تعذر استعادة هذه النسخة", isError = true))
+        emitToast("Could not restore this backup", isError = true)
       }
     }
   }
@@ -1547,9 +1732,9 @@ class PilingViewModel(application: Application) : AndroidViewModel(application) 
           }
         repository.upsertImportedSlopes(res.entities)
         scheduleAutoPhoneBackup()
-        _events.emit(UiEvent.Toast("تم استيراد ${res.blocksCount} بلوك · ${res.rowsCount} Row"))
+        emitToast("Imported %1\$d blocks · %2\$d rows", res.blocksCount, res.rowsCount)
       } catch (_: Exception) {
-        _events.emit(UiEvent.Toast("تعذر قراءة ملف Excel / CSV للميل", isError = true))
+        emitToast("Could not read the slope Excel / CSV file", isError = true)
       }
     }
   }
@@ -1557,24 +1742,28 @@ class PilingViewModel(application: Application) : AndroidViewModel(application) 
   fun exportSlopeTemplate() {
     viewModelScope.launch {
       try {
-        val bytes = withContext(Dispatchers.Default) { SlopeSpreadsheetCodec.createTemplateXlsxBytes() }
+        val s = uiState.value
+        val bytes =
+          withContext(Dispatchers.Default) {
+            SlopeSpreadsheetCodec.createTemplateXlsxBytes(language = s.settings.language)
+          }
         val stored =
           withContext(Dispatchers.IO) {
             storage.saveBytesToPhoneStorage(
               bytes = bytes,
               fileName = "Slope_Template.xlsx",
               mimeType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-              title = "نموذج جدول الميل (Excel)",
+              title = stringsFor(s.settings.language)["Slope spreadsheet template (Excel)"],
               fileType = "TEMPLATE",
-              block = uiState.value.settings.activeBlock,
-              row = uiState.value.settings.activeRow,
-              treeUriString = uiState.value.settings.storageTreeUri,
+              block = s.settings.activeBlock,
+              row = s.settings.activeRow,
+              treeUriString = s.settings.storageTreeUri,
             )
           }
         repository.recordSavedFile(stored.fileEntity)
-        _events.emit(UiEvent.Toast("تم حفظ نموذج Excel في Downloads/PilingNotes"))
+        emitToast("Excel template saved to Downloads/PilingNotes")
       } catch (_: Exception) {
-        _events.emit(UiEvent.Toast("تعذر إنشاء نموذج Excel", isError = true))
+        emitToast("Could not create Excel template", isError = true)
       }
     }
   }
@@ -1583,7 +1772,7 @@ class PilingViewModel(application: Application) : AndroidViewModel(application) 
     viewModelScope.launch {
       repository.clearImportedSlopes()
       scheduleAutoPhoneBackup()
-      _events.emit(UiEvent.Toast("تم حذف الميل المستورد والعودة للافتراضي"))
+      emitToast("Imported slopes deleted and defaults restored")
     }
   }
 
@@ -1613,7 +1802,7 @@ class PilingViewModel(application: Application) : AndroidViewModel(application) 
     viewModelScope.launch {
       storage.deleteInternalFile(file.localPath)
       repository.deleteSavedFileRecord(file.id)
-      _events.emit(UiEvent.Toast("تم حذف السجل"))
+      emitToast("Record deleted")
     }
   }
 
@@ -1637,7 +1826,7 @@ class PilingViewModel(application: Application) : AndroidViewModel(application) 
         putExtra(Intent.EXTRA_TEXT, text)
       }
     val chooser =
-      Intent.createChooser(intent, "مشاركة تقرير الحفر").apply {
+      Intent.createChooser(intent, stringsFor(uiState.value.settings.language)["Share piling report"]).apply {
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
       }
     getApplication<Application>().startActivity(chooser)

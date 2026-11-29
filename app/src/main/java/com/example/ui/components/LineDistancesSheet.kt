@@ -10,17 +10,27 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.AutoFixHigh
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Straighten
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ModalBottomSheetProperties
@@ -29,6 +39,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -40,6 +51,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -57,6 +69,7 @@ import com.example.domain.model.PilingMath
 import com.example.domain.model.PointCoord
 import com.example.domain.model.SiteDirections
 import com.example.domain.model.SlopeRowData
+import com.example.ui.theme.LocalAppStrings
 import com.example.ui.theme.LocalPilingColors
 import com.example.ui.theme.StatusBadBg
 import com.example.ui.theme.StatusBadRed
@@ -79,7 +92,9 @@ fun LineDistancesSheet(
   onOpenLimits: () -> Unit,
   onDismiss: () -> Unit,
 ) {
+  val strings = LocalAppStrings.current
   var allowDismiss by remember { mutableStateOf(false) }
+  var showDiscardConfirm by remember { mutableStateOf(false) }
   val sheetState =
     rememberModalBottomSheetState(
       skipPartiallyExpanded = true,
@@ -87,17 +102,16 @@ fun LineDistancesSheet(
     )
 
   ModalBottomSheet(
-    onDismissRequest = {
-      // Prevent closing on scrim tap; sheet closes only when user presses "حفظ وإغلاق"
-    },
+    onDismissRequest = { showDiscardConfirm = true },
     sheetState = sheetState,
-    properties = ModalBottomSheetProperties(shouldDismissOnBackPress = false),
+    properties = ModalBottomSheetProperties(shouldDismissOnBackPress = true),
     containerColor = MaterialTheme.colorScheme.surface,
   ) {
     Column(
       modifier =
         Modifier.fillMaxWidth()
           .verticalScroll(rememberScrollState())
+          .imePadding()
           .navigationBarsPadding()
           .padding(horizontal = 16.dp)
           .padding(bottom = 16.dp)
@@ -125,6 +139,30 @@ fun LineDistancesSheet(
       )
     }
   }
+
+  if (showDiscardConfirm) {
+    AlertDialog(
+      onDismissRequest = { showDiscardConfirm = false },
+      title = { Text(strings["Close line distances?"]) },
+      text = { Text(strings["Unsaved values will be discarded. Saved values remain unchanged."]) },
+      confirmButton = {
+        TextButton(
+          onClick = {
+            showDiscardConfirm = false
+            allowDismiss = true
+            onDismiss()
+          }
+        ) {
+          Text(strings["Close without saving"])
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { showDiscardConfirm = false }) {
+          Text(strings["Continue editing"])
+        }
+      },
+    )
+  }
 }
 
 @Composable
@@ -145,6 +183,7 @@ fun LineDistancesFormContent(
   onDraftGapsChanged: ((line: Int, gaps: Map<Int, String>, dirty: Boolean) -> Unit)? = null,
 ) {
   val ext = LocalPilingColors.current
+  val strings = LocalAppStrings.current
 
   val colsCount = PilingConstants.colsForLine(line)
   val isExterior = PilingConstants.isExteriorLine(line)
@@ -183,15 +222,14 @@ fun LineDistancesFormContent(
       actualSlope = actualSlope,
       fixedSlopeRow = fixedSlopeRow,
       siteDirections = siteDirections,
+      language = strings.language,
     )
 
   if (showHeader) {
-    Text("مسافات الخط", style = MaterialTheme.typography.titleLarge)
-    Text(
-      "أدخل المسافات بالمتر — تُضاف للتقارير عند الحفظ.",
-      style = MaterialTheme.typography.bodySmall,
-      color = ext.mutedText,
-      modifier = Modifier.padding(bottom = 10.dp),
+    SheetHeader(
+      icon = Icons.Default.Straighten,
+      title = strings["Line distances"],
+      subtitle = strings["Enter distances in meters — they are included in reports when saved."],
     )
   }
 
@@ -211,7 +249,13 @@ fun LineDistancesFormContent(
         shape = RoundedCornerShape(12.dp),
         modifier = Modifier.heightIn(min = 48.dp).testTag("dist_prev_line_button"),
       ) {
-        Text("▶ السابق")
+        Icon(
+          imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+          contentDescription = null,
+          modifier = Modifier.size(18.dp),
+        )
+        Spacer(Modifier.width(2.dp))
+        Text(strings["Previous"])
       }
     }
     Column(
@@ -219,20 +263,27 @@ fun LineDistancesFormContent(
       modifier = Modifier.weight(1f),
     ) {
       Text(
-        text = "$linePrefix$line" + if (isExterior) " · Exterior" else "",
+        text = "$linePrefix$line" + if (isExterior) " · ${strings["Exterior"]}" else "",
         style = MaterialTheme.typography.titleLarge,
         fontWeight = FontWeight.ExtraBold,
         textAlign = TextAlign.Center,
       )
       Text(
-        text = "$colsCount بايل (← P1 ${siteDirections.pile1LabelAr()} · P$colsCount ${siteDirections.pileEndLabelAr()} →) · السنتر P$centerCol",
+        text = strings.format(
+          "%1\$d piles (← P1 %2\$s · P%3\$d %4\$s →) · Center P%5\$d",
+          colsCount,
+          siteDirections.dirLabel(siteDirections.normalizedPile1Dir, strings.language),
+          colsCount,
+          siteDirections.dirLabel(siteDirections.pileEndDir, strings.language),
+          centerCol,
+        ),
         style = MaterialTheme.typography.labelSmall,
         color = if (isExterior) MaterialTheme.colorScheme.primary else ext.mutedText,
         fontWeight = FontWeight.Bold,
         textAlign = TextAlign.Center,
       )
       Text(
-        text = if (isExterior) "يستخدم حدود Exterior المخصصة" else "يستخدم حدود باقي الصفوف",
+        text = if (isExterior) strings["Uses custom Exterior limits"] else strings["Uses limits for the other rows"],
         style = MaterialTheme.typography.labelSmall,
         color = ext.mutedText,
         textAlign = TextAlign.Center,
@@ -248,10 +299,22 @@ fun LineDistancesFormContent(
         shape = RoundedCornerShape(12.dp),
         modifier = Modifier.heightIn(min = 48.dp).testTag("dist_next_line_button"),
       ) {
-        Text("التالي ◀")
+        Text(strings["Next"])
+        Spacer(Modifier.width(2.dp))
+        Icon(
+          imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+          contentDescription = null,
+          modifier = Modifier.size(18.dp),
+        )
       }
     }
   }
+
+  // Status tints need dark-mode variants so field text stays readable
+  val okBg = if (ext.isDark) Color(0xFF10382A) else StatusOkBg
+  val badBg = if (ext.isDark) Color(0xFF3B1A1C) else StatusBadBg
+  val okBorder = if (ext.isDark) Color(0xFF48D597) else StatusOkGreen
+  val badBorder = if (ext.isDark) Color(0xFFFF7B7B) else StatusBadRed
 
   // 11 adjacent gaps for Exterior (1..3), 10 for standard (4..54)
   for (c in 1 until colsCount) {
@@ -259,14 +322,14 @@ fun LineDistancesFormContent(
     val status = PilingMath.distStatus(currentVal, c, limits, colsCount = colsCount)
     val containerColor =
       when (status) {
-        DistStatus.OK -> StatusOkBg
-        DistStatus.LOW, DistStatus.HIGH -> StatusBadBg
+        DistStatus.OK -> okBg
+        DistStatus.LOW, DistStatus.HIGH -> badBg
         DistStatus.NONE -> MaterialTheme.colorScheme.background
       }
     val borderColor =
       when (status) {
-        DistStatus.OK -> StatusOkGreen
-        DistStatus.LOW, DistStatus.HIGH -> StatusBadRed
+        DistStatus.OK -> okBorder
+        DistStatus.LOW, DistStatus.HIGH -> badBorder
         DistStatus.NONE -> ext.lineBorder
       }
 
@@ -289,7 +352,7 @@ fun LineDistancesFormContent(
           notifyDraftChanged()
         },
         placeholder = {
-          Text(PilingMath.rangeText(c, limits).ifEmpty { "م" })
+          Text(PilingMath.rangeText(c, limits).ifEmpty { strings["m"] })
         },
         keyboardOptions =
           KeyboardOptions(
@@ -332,43 +395,20 @@ fun LineDistancesFormContent(
     )
   }
 
-  Button(
-    onClick = { onAutoAdjust(line, gapValues.toMap()) },
-    shape = RoundedCornerShape(14.dp),
-    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("auto_adjust_button"),
-  ) {
-    Text("⚙ ضبط تلقائي وإدراج كومنتات التحريك")
-  }
-
   Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-    Button(
-      onClick = {
-        onSaveLine(line, gapValues.toMap(), true)
-        onDraftGapsChanged?.invoke(line, gapValues.toMap(), false)
-      },
+    OutlinedButton(
+      onClick = { onAutoAdjust(line, gapValues.toMap()) },
       shape = RoundedCornerShape(14.dp),
-      modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("dist_save_line_button"),
+      modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("auto_adjust_button"),
     ) {
-      Text("حفظ الخط")
+      Icon(
+        imageVector = Icons.Default.AutoFixHigh,
+        contentDescription = null,
+        modifier = Modifier.size(18.dp),
+      )
+      Spacer(Modifier.width(6.dp))
+      Text(strings["Auto-adjust"], maxLines = 1)
     }
-    if (onChangeLine != null) {
-      OutlinedButton(
-        onClick = {
-          onSaveLine(line, gapValues.toMap(), true)
-          onDraftGapsChanged?.invoke(line, gapValues.toMap(), false)
-          if (line < PilingConstants.LINES) onChangeLine(line + 1)
-        },
-        shape = RoundedCornerShape(14.dp),
-        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("dist_save_next_button"),
-      ) {
-        Text("حفظ والتالي")
-      }
-    }
-  }
-
-  Spacer(Modifier.height(8.dp))
-
-  Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
     OutlinedButton(
       onClick = {
         onSaveLine(line, gapValues.toMap(), false)
@@ -378,23 +418,84 @@ fun LineDistancesFormContent(
       border = BorderStroke(1.dp, ext.lineBorder),
       modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("dist_limits_button"),
     ) {
-      Text(if (isExterior) "⚙ حدود Exterior" else "⚙ الحدود")
+      Icon(
+        imageVector = Icons.Default.Settings,
+        contentDescription = null,
+        modifier = Modifier.size(18.dp),
+      )
+      Spacer(Modifier.width(6.dp))
+      Text(if (isExterior) strings["Exterior limits"] else strings["Limits"], maxLines = 1)
     }
-    if (onSaveAndClose != null) {
+  }
+
+  Spacer(Modifier.height(8.dp))
+
+  if (onSaveAndClose != null) {
+    Button(
+      onClick = {
+        onSaveLine(line, gapValues.toMap(), true)
+        onSaveAndClose()
+      },
+      colors =
+        ButtonDefaults.buttonColors(
+          containerColor = StatusOkGreen,
+          contentColor = Color.White,
+        ),
+      shape = RoundedCornerShape(14.dp),
+      modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("dist_save_and_close_button"),
+    ) {
+      Text(strings["Save & close"], fontWeight = FontWeight.ExtraBold)
+    }
+
+    Spacer(Modifier.height(8.dp))
+
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+      OutlinedButton(
+        onClick = {
+          onSaveLine(line, gapValues.toMap(), true)
+          onDraftGapsChanged?.invoke(line, gapValues.toMap(), false)
+        },
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("dist_save_line_button"),
+      ) {
+        Text(strings["Save line"])
+      }
+      OutlinedButton(
+        onClick = {
+          onSaveLine(line, gapValues.toMap(), true)
+          onDraftGapsChanged?.invoke(line, gapValues.toMap(), false)
+          if (line < PilingConstants.LINES) onChangeLine?.invoke(line + 1)
+        },
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("dist_save_next_button"),
+      ) {
+        Text(strings["Save & next"])
+      }
+    }
+  } else {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
       Button(
         onClick = {
           onSaveLine(line, gapValues.toMap(), true)
-          onSaveAndClose()
+          onDraftGapsChanged?.invoke(line, gapValues.toMap(), false)
         },
-        colors =
-          ButtonDefaults.buttonColors(
-            containerColor = StatusOkGreen,
-            contentColor = MaterialTheme.colorScheme.onPrimary,
-          ),
         shape = RoundedCornerShape(14.dp),
-        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("dist_save_and_close_button"),
+        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("dist_save_line_button"),
       ) {
-        Text("حفظ وإغلاق")
+        Text(strings["Save line"], fontWeight = FontWeight.ExtraBold)
+      }
+      if (onChangeLine != null) {
+        OutlinedButton(
+          onClick = {
+            onSaveLine(line, gapValues.toMap(), true)
+            onDraftGapsChanged?.invoke(line, gapValues.toMap(), false)
+            if (line < PilingConstants.LINES) onChangeLine(line + 1)
+          },
+          shape = RoundedCornerShape(14.dp),
+          modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("dist_save_next_button"),
+        ) {
+          Text(strings["Save & next"])
+        }
       }
     }
   }

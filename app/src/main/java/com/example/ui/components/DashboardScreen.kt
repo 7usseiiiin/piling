@@ -1,9 +1,12 @@
 package com.example.ui.components
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,12 +28,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.filled.PendingActions
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -38,8 +44,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,9 +58,12 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.domain.model.BlockDashboardMetrics
@@ -62,13 +73,23 @@ import com.example.domain.model.PilingConstants
 import com.example.domain.model.PilingMath
 import com.example.domain.model.ReportAppearanceConfig
 import com.example.domain.model.RowMetricsSummary
-import com.example.ui.theme.DeepSlate
-import com.example.ui.theme.DthOrange
+import com.example.domain.model.UserRole
+import com.example.ui.auth.roleAccent
+import com.example.ui.auth.roleIcon
+import com.example.ui.theme.AccentIndigo
+import com.example.ui.theme.AccentIndigoSoft
+import com.example.ui.theme.CenterTintDark
+import com.example.ui.theme.CenterTintLight
 import com.example.ui.theme.LocalAppStrings
 import com.example.ui.theme.LocalPilingColors
-import com.example.ui.theme.AccentTeal
-import com.example.ui.theme.AccentTealDark
+import com.example.ui.theme.MintGreen
+import com.example.ui.theme.NavyPanel
 import com.example.ui.theme.StatusOkGreen
+
+private val RowAccent1 = Color(0xFF6366F1)
+private val RowAccent2 = Color(0xFF0EA5E9)
+private val RowAccent3 = Color(0xFF10B981)
+private val AmberAccent = Color(0xFFF5A524)
 
 @Composable
 fun DashboardScreen(
@@ -80,24 +101,29 @@ fun DashboardScreen(
   noteTypeTitles: Map<String, String> = emptyMap(),
   blockCommentCounts: Map<String, Int>,
   metrics: BlockDashboardMetrics,
+  visibleRows: Set<Int> = setOf(1, 2, 3),
+  visibleExteriorLines: Set<Int> = PilingConstants.ALL_EXTERIOR_LINES,
   totalReportsCount: Int,
   completedProjectsTodayCount: Int,
   savedFilesCount: Int,
+  sessionName: String = "",
+  sessionRole: UserRole? = null,
   onSelectBlock: (String) -> Unit,
   onSelectRow: (Int) -> Unit = {},
   onSelectLinePrefix: (String) -> Unit = {},
-  onOpenSiteDirections: () -> Unit = {},
   onFilterCommentClick: (NoteType) -> Unit,
   onFilterCustomCommentClick: (String) -> Unit = {},
   onOpenAddCustomComment: () -> Unit = {},
   onOpenCommentsManager: () -> Unit = {},
   onOpenMenu: () -> Unit,
+  onOpenExteriorLines: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val ext = LocalPilingColors.current
   val strings = LocalAppStrings.current
   var showBlockPicker by remember { mutableStateOf(false) }
   var showLinePrefixPicker by remember { mutableStateOf(false) }
+  var rowFilter by rememberSaveable { mutableIntStateOf(0) }
   val headerTitleColor =
     if (ext.isDark && appearance.titleColorHex.equals("#10222B", ignoreCase = true)) {
       MaterialTheme.colorScheme.onSurface
@@ -105,259 +131,99 @@ fun DashboardScreen(
       PilingMath.parseComposeColor(appearance.titleColorHex, MaterialTheme.colorScheme.onSurface)
     }
 
-  Column(modifier = modifier.fillMaxSize()) {
-    // Clean single-row Header
-    Surface(
-      color = MaterialTheme.colorScheme.surface,
-      shadowElevation = 2.dp,
-      modifier = Modifier.fillMaxWidth(),
-    ) {
-      Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        modifier =
-          Modifier.fillMaxWidth()
-            .statusBarsPadding()
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-      ) {
-        BrandEmblem(modifier = Modifier.size(36.dp))
-        Column(modifier = Modifier.weight(1f)) {
-          Text(
-            text = appearance.dashboardTitle.ifBlank { strings.dashboardTitle },
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.ExtraBold,
-            color = headerTitleColor,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
-          Text(
-            text = "${appearance.reportTitle.ifBlank { "Mechanical pilling self 4" }} · $activeBlock · $linePrefix",
-            style = MaterialTheme.typography.labelSmall,
-            color = ext.mutedText,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
-        }
-
-        LinePrefixPillButton(
-          linePrefix = linePrefix,
-          onClick = { showLinePrefixPicker = true },
-          modifier = Modifier.testTag("dashboard_line_prefix_button"),
-        )
-
-        Surface(
-          onClick = { showBlockPicker = true },
-          shape = RoundedCornerShape(10.dp),
-          color = MaterialTheme.colorScheme.background,
-          border = BorderStroke(1.dp, ext.lineBorder),
-          modifier = Modifier.heightIn(min = 48.dp).testTag("dashboard_block_selector"),
-        ) {
-          Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-          ) {
-            Text(
-              text = activeBlock,
-              style = MaterialTheme.typography.labelLarge,
-              fontWeight = FontWeight.ExtraBold,
-            )
-            Spacer(Modifier.width(4.dp))
-            Icon(
-              imageVector = Icons.Default.KeyboardArrowDown,
-              contentDescription = "اختر البلوك",
-              tint = ext.mutedText,
-              modifier = Modifier.size(18.dp),
-            )
-          }
-        }
-
-        Box {
-          IconButton(
-            onClick = onOpenMenu,
-            modifier =
-              Modifier.size(48.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .border(1.dp, ext.lineBorder, RoundedCornerShape(10.dp))
-                .testTag("dashboard_menu_button"),
-          ) {
-            Icon(
-              imageVector = Icons.Default.Menu,
-              contentDescription = "القائمة والتخزين",
-              tint = MaterialTheme.colorScheme.onSurface,
-            )
-          }
-          if (savedFilesCount > 0) {
-            Box(
-              modifier =
-                Modifier.align(Alignment.TopEnd)
-                  .padding(4.dp)
-                  .size(9.dp)
-                  .clip(CircleShape)
-                  .background(AccentTeal)
-            )
-          }
-        }
-      }
+  val availableRows =
+    (1..PilingConstants.ROWS).filter { it in visibleRows }.ifEmpty {
+      (1..PilingConstants.ROWS).toList()
     }
+  val activeRowFilter = if (rowFilter == 0 || rowFilter in availableRows) rowFilter else 0
+  val allRows =
+    metrics.rowSummaries.ifEmpty { (1..PilingConstants.ROWS).map { RowMetricsSummary(row = it) } }
+  val gaugeRows = allRows.filter { it.row in availableRows }
+  val scopedRows =
+    gaugeRows
+      .filter { activeRowFilter == 0 || it.row == activeRowFilter }
+      .ifEmpty { gaugeRows }
+  val perRowPiles =
+    visibleExteriorLines.size * PilingConstants.EXTERIOR_COLS +
+      (PilingConstants.LINES - PilingConstants.EXTERIOR_LINES_MAX) * PilingConstants.COLS
+  val totalPiles = (perRowPiles * scopedRows.size).coerceAtLeast(1)
+  val handoverPiles =
+    scopedRows.sumOf { it.handoverPilesCount }.coerceIn(0, totalPiles)
+  val incompletePiles =
+    scopedRows.sumOf { it.incompletePilesCount }.coerceIn(0, totalPiles - handoverPiles)
+  val (scopedTypeCounts, scopedCustomCounts) = scopedNoteCounts(scopedRows)
+  val notesTotal =
+    scopedTypeCounts.filterKeys { it != NoteType.HANDOVER }.values.sum() +
+      scopedCustomCounts.values.sum()
 
-    // Executive Scrollable Dashboard Content (No duplicated shortcuts)
+  Column(modifier = modifier.fillMaxSize()) {
+    DashboardTopBar(
+      title = appearance.dashboardTitle(strings.language),
+      subtitle = appearance.reportTitle.trim().ifBlank { strings["Drilling notes"] },
+      titleColor = headerTitleColor,
+      savedFilesCount = savedFilesCount,
+      onOpenMenu = onOpenMenu,
+    )
+
     Column(
-      verticalArrangement = Arrangement.spacedBy(12.dp),
+      verticalArrangement = Arrangement.spacedBy(14.dp),
       modifier =
         Modifier.weight(1f)
           .fillMaxWidth()
           .verticalScroll(rememberScrollState())
-          .padding(horizontal = 12.dp, vertical = 12.dp)
+          .padding(horizontal = 14.dp, vertical = 14.dp)
           .testTag("dashboard_screen"),
     ) {
-      // 1. Hero Executive Card: Ready Rows (Handover + Distance) + Room Reports/Projects KPIs
-      ExecutiveReadinessHeroCard(
+      GreetingSection(
         activeBlock = activeBlock,
         activeRow = activeRow,
         linePrefix = linePrefix,
-        metrics = metrics,
-        totalReportsCount = totalReportsCount,
-        completedProjectsTodayCount = completedProjectsTodayCount,
+        sessionName = sessionName,
+        sessionRole = sessionRole,
+        onOpenBlockPicker = { showBlockPicker = true },
+        onOpenLinePrefixPicker = { showLinePrefixPicker = true },
       )
 
-      // Separated ROW Cards Section (Row 1 / Row 2 / Row 3)
-      DashboardRowsSection(
-        activeBlock = activeBlock,
-        activeRow = activeRow,
+      KpiStrip(
+        reportsCount = totalReportsCount,
+        completedTodayCount = completedProjectsTodayCount,
+        notesCount = notesTotal,
+      )
+
+      DashboardScopeBar(
+        availableRows = availableRows,
+        selectedRow = activeRowFilter,
+        onSelectRow = { rowFilter = it },
+        visibleExteriorLines = visibleExteriorLines,
         linePrefix = linePrefix,
-        metrics = metrics,
+        onOpenExteriorLines = onOpenExteriorLines,
+      )
+
+      ReadinessHeroCard(
+        rows = scopedRows,
+        handoverPiles = handoverPiles,
+        incompletePiles = incompletePiles,
+        totalPiles = totalPiles,
+      )
+
+      RowsGaugeCard(
+        rows = scopedRows,
+        activeRow = activeRow,
+        perRowPiles = perRowPiles,
         onSelectRow = onSelectRow,
       )
 
-      HorizontalDivider(
-        color = ext.lineBorder.copy(alpha = 0.7f),
-        thickness = 1.dp,
-        modifier = Modifier.padding(vertical = 2.dp),
+      NotesRingCard(
+        noteTypeTitles = noteTypeTitles,
+        customCommentTypes = customCommentTypes,
+        countsByType = scopedTypeCounts,
+        customCounts = scopedCustomCounts,
+        notesTotal = notesTotal,
+        onFilterCommentClick = onFilterCommentClick,
+        onFilterCustomCommentClick = onFilterCustomCommentClick,
+        onOpenAddCustomComment = onOpenAddCustomComment,
+        onOpenCommentsManager = onOpenCommentsManager,
       )
-
-      // 3. Individual Comment Cards (2-Column Grid for 8 NoteTypes + Custom Comments)
-      Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.SpaceBetween,
-          modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp, start = 2.dp, end = 2.dp),
-        ) {
-          Text(
-            text = strings.notesTitle,
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.ExtraBold,
-            modifier = Modifier.weight(1f),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
-          Row(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            Surface(
-              onClick = onOpenCommentsManager,
-              shape = CircleShape,
-              color = MaterialTheme.colorScheme.surface,
-              border = BorderStroke(1.dp, ext.lineBorder),
-              modifier = Modifier.heightIn(min = 36.dp).testTag("dashboard_manage_comments_button"),
-            ) {
-              Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-              ) {
-                Icon(
-                  imageVector = Icons.Default.Edit,
-                  contentDescription = "تعديل أسماء الكومنتات",
-                  tint = MaterialTheme.colorScheme.primary,
-                  modifier = Modifier.size(14.dp),
-                )
-                Spacer(Modifier.width(4.dp))
-                Text(
-                  text = "تعديل الأسماء",
-                  style = MaterialTheme.typography.labelMedium,
-                  fontWeight = FontWeight.Bold,
-                  color = MaterialTheme.colorScheme.onSurface,
-                )
-              }
-            }
-            Surface(
-              onClick = onOpenAddCustomComment,
-              shape = CircleShape,
-              color = AccentTeal.copy(alpha = if (ext.isDark) 0.18f else 0.14f),
-              border = BorderStroke(1.dp, AccentTeal.copy(alpha = 0.6f)),
-              modifier = Modifier.heightIn(min = 36.dp).testTag("dashboard_add_custom_comment_button"),
-            ) {
-              Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-              ) {
-                Icon(
-                  imageVector = Icons.Default.Add,
-                  contentDescription = "إضافة كومنت جديد",
-                  tint = if (ext.isDark) AccentTeal else AccentTealDark,
-                  modifier = Modifier.size(15.dp),
-                )
-                Spacer(Modifier.width(4.dp))
-                Text(
-                  text = "كومنت جديد",
-                  style = MaterialTheme.typography.labelMedium,
-                  fontWeight = FontWeight.Bold,
-                  color = if (ext.isDark) AccentTeal else DeepSlate,
-                )
-              }
-            }
-          }
-        }
-
-        val rows = NoteType.selectable.chunked(2)
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-          rows.forEach { pair ->
-            Row(
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
-              modifier = Modifier.fillMaxWidth(),
-            ) {
-              pair.forEach { type ->
-                val count = metrics.countsByType[type] ?: 0
-                val displayName = type.displayName(noteTypeTitles)
-                CommentStatCard(
-                  primaryTitle = displayName,
-                  secondaryTitle =
-                    if (displayName != type.arabicName) type.arabicName else type.englishName,
-                  accentColor = type.color,
-                  count = count,
-                  onClick = { onFilterCommentClick(type) },
-                  modifier = Modifier.weight(1f).testTag("comment_card_${type.key}"),
-                )
-              }
-            }
-          }
-
-          if (customCommentTypes.isNotEmpty()) {
-            customCommentTypes.chunked(2).forEach { pair ->
-              Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.fillMaxWidth(),
-              ) {
-                pair.forEach { ct ->
-                  val count = metrics.customCounts[ct.id] ?: 0
-                  val color = PilingMath.parseComposeColor(ct.colorHex, Color(0xFF0EA5E9))
-                  CommentStatCard(
-                    primaryTitle = ct.name,
-                    secondaryTitle = "كومنت مخصص · ${ct.symbol}",
-                    accentColor = color,
-                    count = count,
-                    onClick = { onFilterCustomCommentClick(ct.id) },
-                    modifier = Modifier.weight(1f).testTag("comment_card_custom_${ct.id}"),
-                  )
-                }
-                if (pair.size == 1) {
-                  Spacer(Modifier.weight(1f))
-                }
-              }
-            }
-          }
-        }
-      }
     }
   }
 
@@ -385,335 +251,632 @@ fun DashboardScreen(
   }
 }
 
+private fun scopedNoteCounts(
+  rows: List<RowMetricsSummary>,
+): Pair<Map<NoteType, Int>, Map<String, Int>> {
+  val types = mutableMapOf<NoteType, Int>()
+  val customs = mutableMapOf<String, Int>()
+  rows.forEach { row ->
+    row.countsByType.forEach { (type, count) ->
+      if (count != 0) types[type] = (types[type] ?: 0) + count
+    }
+    row.customCounts.forEach { (id, count) ->
+      if (count != 0) customs[id] = (customs[id] ?: 0) + count
+    }
+  }
+  return types to customs
+}
+
 @Composable
-private fun ExecutiveReadinessHeroCard(
-  activeBlock: String,
-  activeRow: Int,
+private fun DashboardScopeBar(
+  availableRows: List<Int>,
+  selectedRow: Int,
+  onSelectRow: (Int) -> Unit,
+  visibleExteriorLines: Set<Int>,
   linePrefix: String,
-  metrics: BlockDashboardMetrics,
-  totalReportsCount: Int,
-  completedProjectsTodayCount: Int,
-) {
-  val strings = LocalAppStrings.current
-  val totalPiles = PilingConstants.TOTAL_PILES_PER_BLOCK
-  val progress =
-    (metrics.handoverPilesCount.toFloat() / totalPiles.toFloat()).coerceIn(0f, 1f)
-  val pct = (progress * 100f).toInt()
-
-  val heroBrush =
-    Brush.linearGradient(colors = listOf(DeepSlate, Color(0xFF172F3B), Color(0xFF1E3C4B)))
-
-  Box(
-    modifier =
-      Modifier.fillMaxWidth()
-        .clip(RoundedCornerShape(20.dp))
-        .background(heroBrush)
-        .border(1.dp, AccentTeal.copy(alpha = 0.35f), RoundedCornerShape(20.dp))
-        .testTag("dashboard_ready_lines_card")
-  ) {
-    // Subtle decorative engineering grid watermark
-    Canvas(modifier = Modifier.matchParentSize()) {
-      val step = 16.dp.toPx()
-      val baseX = 18.dp.toPx()
-      val baseY = 18.dp.toPx()
-      for (r in 0 until 3) {
-        for (c in 0 until 4) {
-          drawCircle(
-            color = AccentTeal.copy(alpha = 0.08f),
-            radius = 2.5.dp.toPx(),
-            center = Offset(baseX + c * step, baseY + r * step),
-          )
-        }
-      }
-    }
-
-    Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
-      Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-        modifier = Modifier.fillMaxWidth(),
-      ) {
-        // Readiness Ring
-        Box(contentAlignment = Alignment.Center, modifier = Modifier.size(86.dp)) {
-          Canvas(modifier = Modifier.size(86.dp)) {
-            val strokePx = 8.dp.toPx()
-            val arcSize = Size(size.width - strokePx, size.height - strokePx)
-            val topLeft = Offset(strokePx / 2f, strokePx / 2f)
-            drawArc(
-              color = Color.White.copy(alpha = 0.14f),
-              startAngle = 0f,
-              sweepAngle = 360f,
-              useCenter = false,
-              topLeft = topLeft,
-              size = arcSize,
-              style = Stroke(width = strokePx, cap = StrokeCap.Round),
-            )
-            if (progress > 0f) {
-              drawArc(
-                color = Color(0xFF4ADE80),
-                startAngle = -90f,
-                sweepAngle = 360f * progress,
-                useCenter = false,
-                topLeft = topLeft,
-                size = arcSize,
-                style = Stroke(width = strokePx, cap = StrokeCap.Round),
-              )
-            }
-          }
-          Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(
-              text = "${metrics.handoverPilesCount}",
-              style = MaterialTheme.typography.titleLarge,
-              fontWeight = FontWeight.ExtraBold,
-              color = Color.White,
-            )
-            Text(
-              text = "$pct%",
-              style = MaterialTheme.typography.labelSmall,
-              fontSize = 10.sp,
-              color = Color(0xFF4ADE80),
-              fontWeight = FontWeight.Bold,
-            )
-          }
-        }
-
-        Column(modifier = Modifier.weight(1f)) {
-          Surface(
-            shape = CircleShape,
-            color = AccentTeal.copy(alpha = 0.18f),
-            border = BorderStroke(1.dp, AccentTeal.copy(alpha = 0.45f)),
-          ) {
-            Text(
-              text = "$activeBlock · Row $activeRow · ${linePrefix}1–${linePrefix}${PilingConstants.LINES}",
-              style = MaterialTheme.typography.labelSmall,
-              fontWeight = FontWeight.Bold,
-              color = AccentTeal,
-              modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
-            )
-          }
-          Spacer(Modifier.height(6.dp))
-          Text(
-            text = strings.heroReadyTitle,
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.ExtraBold,
-            color = Color.White,
-          )
-          Text(
-            text = "${metrics.handoverPilesCount} ${strings.ofTotal} $totalPiles ${strings.pileUnit} · $pct%",
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.Bold,
-            color = Color(0xFF4ADE80),
-          )
-        }
-      }
-
-      Spacer(Modifier.height(12.dp))
-
-      // Room Global KPIs: Total Reports & Completed Projects Today
-      Row(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier.fillMaxWidth(),
-      ) {
-        HeroRoomStatTile(
-          label = "إجمالي التقارير المسجلة",
-          value = totalReportsCount,
-          icon = Icons.Default.Assessment,
-          tint = AccentTeal,
-          modifier = Modifier.weight(1f).testTag("hero_total_reports"),
-        )
-        HeroRoomStatTile(
-          label = "المشاريع المكتملة اليوم",
-          value = completedProjectsTodayCount,
-          icon = Icons.Default.CheckCircle,
-          tint = Color(0xFF4ADE80),
-          modifier = Modifier.weight(1f).testTag("hero_completed_today"),
-        )
-      }
-    }
-  }
-}
-
-@Composable
-private fun HeroRoomStatTile(
-  label: String,
-  value: Int,
-  icon: androidx.compose.ui.graphics.vector.ImageVector,
-  tint: Color,
-  modifier: Modifier = Modifier,
-) {
-  Row(
-    verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(8.dp),
-    modifier =
-      modifier
-        .clip(RoundedCornerShape(12.dp))
-        .background(Color.White.copy(alpha = 0.07f))
-        .border(1.dp, tint.copy(alpha = 0.30f), RoundedCornerShape(12.dp))
-        .padding(horizontal = 10.dp, vertical = 8.dp),
-  ) {
-    Icon(imageVector = icon, contentDescription = label, tint = tint, modifier = Modifier.size(18.dp))
-    Column(modifier = Modifier.weight(1f)) {
-      Text(
-        text = value.toString(),
-        style = MaterialTheme.typography.titleMedium,
-        fontWeight = FontWeight.ExtraBold,
-        color = Color.White,
-      )
-      Text(
-        text = label,
-        style = MaterialTheme.typography.labelSmall,
-        fontSize = 9.5.sp,
-        color = Color.White.copy(alpha = 0.75f),
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-      )
-    }
-  }
-}
-
-@Composable
-private fun PileStatusCard(
-  title: String,
-  count: Int,
-  subtitle: String,
-  accentColor: Color,
-  icon: androidx.compose.ui.graphics.vector.ImageVector,
-  onClick: (() -> Unit)?,
-  modifier: Modifier = Modifier,
+  onOpenExteriorLines: () -> Unit,
 ) {
   val ext = LocalPilingColors.current
+  val strings = LocalAppStrings.current
   Surface(
-    onClick = { onClick?.invoke() },
-    enabled = onClick != null,
-    shape = RoundedCornerShape(16.dp),
+    shape = RoundedCornerShape(20.dp),
     color = MaterialTheme.colorScheme.surface,
-    border = BorderStroke(1.dp, accentColor.copy(alpha = 0.38f)),
-    modifier = modifier.heightIn(min = 98.dp),
+    border = BorderStroke(1.dp, ext.lineBorder.copy(alpha = 0.7f)),
+    modifier = Modifier.fillMaxWidth().testTag("dashboard_scope_bar"),
   ) {
-    Column(
-      verticalArrangement = Arrangement.SpaceBetween,
-      modifier =
-        Modifier.fillMaxWidth()
-          .background(accentColor.copy(alpha = if (ext.isDark) 0.10f else 0.06f))
-          .padding(12.dp),
-    ) {
+    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp)) {
       Row(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
         modifier = Modifier.fillMaxWidth(),
       ) {
-        Text(
-          text = count.toString(),
-          style = MaterialTheme.typography.headlineSmall,
-          fontWeight = FontWeight.ExtraBold,
-          color = accentColor,
+        ScopePill(
+          label = strings.scopeAllRows,
+          selected = selectedRow == 0,
+          tag = "dashboard_row_filter_all",
+          onClick = { onSelectRow(0) },
         )
-        Box(
-          contentAlignment = Alignment.Center,
-          modifier =
-            Modifier.size(30.dp)
-              .clip(RoundedCornerShape(9.dp))
-              .background(accentColor.copy(alpha = 0.16f)),
+        availableRows.forEach { row ->
+          ScopePill(
+            label = "${strings.rowLabel} $row",
+            selected = selectedRow == row,
+            tag = "dashboard_row_filter_$row",
+            onClick = { onSelectRow(row) },
+          )
+        }
+      }
+      Spacer(Modifier.height(8.dp))
+      val visibleLabels =
+        visibleExteriorLines.sorted().joinToString(" · ") { "$linePrefix$it" }
+          .ifEmpty { strings["No exterior lines visible"] }
+      Surface(
+        onClick = onOpenExteriorLines,
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.background,
+        border = BorderStroke(1.dp, ext.lineBorder),
+        modifier = Modifier.fillMaxWidth().testTag("dashboard_open_exterior_lines"),
+      ) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
         ) {
           Icon(
-            imageVector = icon,
-            contentDescription = title,
-            tint = accentColor,
+            imageVector = Icons.Default.Visibility,
+            contentDescription = null,
+            tint = if (visibleExteriorLines.isEmpty()) AmberAccent else AccentIndigo,
             modifier = Modifier.size(18.dp),
+          )
+          Column(modifier = Modifier.weight(1f)) {
+            Text(
+              text = strings.exteriorLinesTitle,
+              style = MaterialTheme.typography.labelMedium,
+              fontWeight = FontWeight.Bold,
+              color = MaterialTheme.colorScheme.onSurface,
+              maxLines = 1,
+            )
+            Text(
+              text = visibleLabels,
+              style = MaterialTheme.typography.labelSmall,
+              fontSize = 9.5.sp,
+              fontWeight = FontWeight.Medium,
+              color = if (visibleExteriorLines.isEmpty()) AmberAccent else StatusOkGreen,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+          Text(
+            text = strings["Edit"],
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.ExtraBold,
+            color = AccentIndigo,
           )
         }
       }
-      Spacer(Modifier.height(6.dp))
-      Text(
-        text = title,
-        style = MaterialTheme.typography.labelLarge,
-        fontWeight = FontWeight.Bold,
-        color = MaterialTheme.colorScheme.onSurface,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-      )
-      Text(
-        text = subtitle,
-        style = MaterialTheme.typography.labelSmall,
-        fontSize = 10.sp,
-        color = ext.mutedText,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-      )
     }
   }
 }
 
 @Composable
-private fun CommentStatCard(
-  primaryTitle: String,
-  secondaryTitle: String,
-  accentColor: Color,
-  count: Int,
+private fun ScopePill(
+  label: String,
+  selected: Boolean,
+  tag: String,
   onClick: () -> Unit,
-  modifier: Modifier = Modifier,
 ) {
   val ext = LocalPilingColors.current
-  val hasData = count > 0
   Surface(
     onClick = onClick,
-    shape = RoundedCornerShape(14.dp),
+    shape = CircleShape,
+    color =
+      if (selected) AccentIndigo
+      else if (ext.isDark) MaterialTheme.colorScheme.surfaceVariant else Color.White,
+    border = if (selected) null else BorderStroke(1.dp, ext.lineBorder.copy(alpha = 0.7f)),
+    modifier = Modifier.testTag(tag),
+  ) {
+    Text(
+      text = label,
+      style = MaterialTheme.typography.labelMedium,
+      fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
+      fontSize = 11.sp,
+      color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+      maxLines = 1,
+      modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+    )
+  }
+}
+
+@Composable
+private fun DashboardTopBar(
+  title: String,
+  subtitle: String,
+  titleColor: Color,
+  savedFilesCount: Int,
+  onOpenMenu: () -> Unit,
+) {
+  val ext = LocalPilingColors.current
+  val strings = LocalAppStrings.current
+  Surface(
     color = MaterialTheme.colorScheme.surface,
-    border =
-      BorderStroke(
-        width = if (hasData) 1.5.dp else 1.dp,
-        color = if (hasData) accentColor.copy(alpha = 0.55f) else ext.lineBorder,
-      ),
-    modifier = modifier.heightIn(min = 68.dp),
+    shadowElevation = 1.dp,
+    modifier = Modifier.fillMaxWidth(),
   ) {
     Row(
       verticalAlignment = Alignment.CenterVertically,
-      modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+      horizontalArrangement = Arrangement.spacedBy(10.dp),
+      modifier =
+        Modifier.fillMaxWidth()
+          .statusBarsPadding()
+          .padding(horizontal = 16.dp, vertical = 10.dp),
     ) {
-      Box(
-        modifier =
-          Modifier.width(4.dp)
-            .height(34.dp)
-            .clip(CircleShape)
-            .background(if (hasData) accentColor else accentColor.copy(alpha = 0.35f))
-      )
-      Spacer(Modifier.width(10.dp))
+      BrandEmblem(modifier = Modifier.size(34.dp))
       Column(modifier = Modifier.weight(1f)) {
         Text(
-          text = primaryTitle,
-          style = MaterialTheme.typography.labelLarge,
-          fontWeight = FontWeight.Bold,
-          color = MaterialTheme.colorScheme.onSurface,
+          text = title,
+          style = MaterialTheme.typography.titleMedium,
+          fontWeight = FontWeight.ExtraBold,
+          color = titleColor,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
         )
         Text(
-          text = secondaryTitle,
+          text = subtitle,
           style = MaterialTheme.typography.labelSmall,
-          fontSize = 10.sp,
           color = ext.mutedText,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
         )
       }
+
+      Box {
+        IconButton(
+          onClick = onOpenMenu,
+          modifier =
+            Modifier.size(42.dp)
+              .clip(CircleShape)
+              .background(MaterialTheme.colorScheme.primaryContainer)
+              .testTag("dashboard_menu_button"),
+        ) {
+          Icon(
+            imageVector = Icons.Default.Menu,
+            contentDescription = strings["Menu & storage"],
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(20.dp),
+          )
+        }
+        if (savedFilesCount > 0) {
+          Box(
+            modifier =
+              Modifier.align(Alignment.TopEnd)
+                .padding(6.dp)
+                .size(8.dp)
+                .clip(CircleShape)
+                .background(MintGreen)
+          )
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun GreetingSection(
+  activeBlock: String,
+  activeRow: Int,
+  linePrefix: String,
+  sessionName: String = "",
+  sessionRole: UserRole? = null,
+  onOpenBlockPicker: () -> Unit,
+  onOpenLinePrefixPicker: () -> Unit,
+) {
+  val ext = LocalPilingColors.current
+  val strings = LocalAppStrings.current
+  Column(modifier = Modifier.fillMaxWidth().padding(top = 2.dp)) {
+    Row(
+      verticalAlignment = Alignment.CenterVertically,
+      modifier = Modifier.fillMaxWidth(),
+    ) {
+      Text(
+        text =
+          if (sessionName.isNotBlank()) strings.format("Welcome back, %1\$s", sessionName)
+          else strings.welcome,
+        style = MaterialTheme.typography.bodySmall,
+        color = ext.mutedText,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.weight(1f, fill = false),
+      )
+      if (sessionRole != null) {
+        Spacer(Modifier.width(6.dp))
+        RoleBadge(role = sessionRole)
+      }
+    }
+    Row(
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(4.dp),
+      modifier =
+        Modifier.clip(RoundedCornerShape(12.dp))
+          .clickable(onClick = onOpenBlockPicker)
+          .padding(vertical = 2.dp, horizontal = 2.dp)
+          .testTag("dashboard_block_selector"),
+    ) {
+      Text(
+        text = "${strings.blockLabel} $activeBlock",
+        style = MaterialTheme.typography.headlineMedium,
+        fontWeight = FontWeight.ExtraBold,
+        color = MaterialTheme.colorScheme.onBackground,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
+      Icon(
+        imageVector = Icons.Default.KeyboardArrowDown,
+        contentDescription = strings["Choose block"],
+        tint = ext.mutedText,
+        modifier = Modifier.size(22.dp),
+      )
+    }
+
+    Spacer(Modifier.height(10.dp))
+
+    Row(
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
+      modifier = Modifier.fillMaxWidth(),
+    ) {
+      InfoChip(
+        text = PilingMath.todayFormatted(),
+        icon = Icons.Default.DateRange,
+        tint = ext.mutedText,
+      )
+      InfoChip(
+        text = "${strings.rowLabel} $activeRow",
+        icon = null,
+        tint = AccentIndigo,
+        containerColor = MaterialTheme.colorScheme.primaryContainer,
+      )
+      InfoChip(
+        text = "$linePrefix 1–$linePrefix ${PilingConstants.LINES}",
+        icon = null,
+        tint = ext.mutedText,
+        onClick = onOpenLinePrefixPicker,
+        modifier = Modifier.testTag("dashboard_line_prefix_button"),
+      )
+    }
+  }
+}
+
+@Composable
+private fun RoleBadge(role: UserRole) {
+  val ext = LocalPilingColors.current
+  val strings = LocalAppStrings.current
+  val accent = roleAccent(role, ext.isDark)
+  Row(
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(4.dp),
+    modifier =
+      Modifier.clip(CircleShape)
+        .background(accent.copy(alpha = if (ext.isDark) 0.20f else 0.10f))
+        .padding(horizontal = 8.dp, vertical = 3.dp),
+  ) {
+    Icon(
+      imageVector = roleIcon(role),
+      contentDescription = null,
+      tint = accent,
+      modifier = Modifier.size(11.dp),
+    )
+    Text(
+      text = strings[role.englishLabel],
+      style = MaterialTheme.typography.labelSmall,
+      fontWeight = FontWeight.Bold,
+      color = accent,
+    )
+  }
+}
+
+@Composable
+private fun InfoChip(
+  text: String,
+  icon: ImageVector?,
+  tint: Color,
+  modifier: Modifier = Modifier,
+  containerColor: Color? = null,
+  onClick: (() -> Unit)? = null,
+) {
+  val ext = LocalPilingColors.current
+  val isAccent = containerColor != null
+  val bg = containerColor ?: if (ext.isDark) MaterialTheme.colorScheme.surface else Color.White
+  Row(
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(5.dp),
+    modifier =
+      modifier
+        .clip(CircleShape)
+        .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+        .background(bg)
+        .heightIn(min = 30.dp)
+        .padding(horizontal = 10.dp, vertical = 6.dp),
+  ) {
+    if (icon != null) {
+      Icon(
+        imageVector = icon,
+        contentDescription = text,
+        tint = tint,
+        modifier = Modifier.size(13.dp),
+      )
+    }
+    Text(
+      text = text,
+      style = MaterialTheme.typography.labelSmall,
+      fontWeight = FontWeight.Bold,
+      color = if (isAccent) AccentIndigo else MaterialTheme.colorScheme.onSurface,
+      maxLines = 1,
+    )
+  }
+}
+
+@Composable
+private fun KpiStrip(
+  reportsCount: Int,
+  completedTodayCount: Int,
+  notesCount: Int,
+) {
+  val strings = LocalAppStrings.current
+  Row(
+    verticalAlignment = Alignment.CenterVertically,
+    modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+  ) {
+    KpiCell(
+      value = reportsCount,
+      label = strings.reportsRegistered,
+      icon = Icons.Default.Assessment,
+      tint = AccentIndigo,
+      modifier = Modifier.weight(1f),
+    )
+    KpiDivider()
+    KpiCell(
+      value = completedTodayCount,
+      label = strings.completedToday,
+      icon = Icons.Default.CheckCircle,
+      tint = StatusOkGreen,
+      modifier = Modifier.weight(1f),
+    )
+    KpiDivider()
+    KpiCell(
+      value = notesCount,
+      label = strings.notesRegistered,
+      icon = Icons.AutoMirrored.Filled.List,
+      tint = AmberAccent,
+      modifier = Modifier.weight(1f),
+    )
+  }
+}
+
+@Composable
+private fun KpiDivider() {
+  val ext = LocalPilingColors.current
+  Box(
+    Modifier
+      .padding(horizontal = 8.dp)
+      .width(1.dp)
+      .height(30.dp)
+      .background(ext.lineBorder.copy(alpha = 0.8f))
+  )
+}
+
+@Composable
+private fun KpiCell(
+  value: Int,
+  label: String,
+  icon: ImageVector,
+  tint: Color,
+  modifier: Modifier = Modifier,
+) {
+  val ext = LocalPilingColors.current
+  Column(modifier = modifier) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+      Text(
+        text = value.toString(),
+        style = MaterialTheme.typography.titleLarge,
+        fontWeight = FontWeight.ExtraBold,
+        color = MaterialTheme.colorScheme.onBackground,
+        maxLines = 1,
+        modifier = Modifier.weight(1f),
+      )
       Box(
         contentAlignment = Alignment.Center,
         modifier =
-          Modifier.clip(RoundedCornerShape(10.dp))
-            .background(
-              if (hasData) accentColor.copy(alpha = if (ext.isDark) 0.24f else 0.14f)
-              else MaterialTheme.colorScheme.background
-            )
-            .padding(horizontal = 10.dp, vertical = 4.dp),
+          Modifier.size(28.dp)
+            .clip(RoundedCornerShape(9.dp))
+            .background(tint.copy(alpha = if (ext.isDark) 0.20f else 0.12f)),
       ) {
-        Text(
-          text = count.toString(),
-          style = MaterialTheme.typography.titleMedium,
-          fontWeight = FontWeight.ExtraBold,
-          color =
-            if (hasData) {
-              if (ext.isDark) Color.White else accentColor
-            } else ext.mutedText,
+        Icon(
+          imageVector = icon,
+          contentDescription = label,
+          tint = tint,
+          modifier = Modifier.size(15.dp),
+        )
+      }
+    }
+    Text(
+      text = label,
+      style = MaterialTheme.typography.labelSmall,
+      fontSize = 9.5.sp,
+      fontWeight = FontWeight.Medium,
+      color = ext.mutedText,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+    )
+  }
+}
+
+@Composable
+private fun ReadinessHeroCard(
+  rows: List<RowMetricsSummary>,
+  handoverPiles: Int,
+  incompletePiles: Int,
+  totalPiles: Int,
+) {
+  val strings = LocalAppStrings.current
+  val handover = handoverPiles.coerceIn(0, totalPiles)
+  val incomplete = incompletePiles.coerceIn(0, totalPiles - handover)
+  val remaining = totalPiles - handover - incomplete
+  val progress = handover.toFloat() / totalPiles.coerceAtLeast(1).toFloat()
+  val pct = (progress * 100f).toInt()
+  val rowRange =
+    when {
+      rows.isEmpty() -> ""
+      rows.size == 1 -> "${strings.rowLabel} ${rows.first().row}"
+      else -> "${strings.rowLabel} ${rows.first().row}–${rows.last().row}"
+    }
+
+  Box(
+    modifier =
+      Modifier.fillMaxWidth()
+        .clip(RoundedCornerShape(24.dp))
+        .background(Brush.linearGradient(listOf(NavyPanel, Color(0xFF161134))))
+        .testTag("dashboard_ready_lines_card")
+  ) {
+    Canvas(modifier = Modifier.matchParentSize()) {
+      drawCircle(
+        brush =
+          Brush.radialGradient(
+            colors = listOf(AccentIndigo.copy(alpha = 0.45f), AccentIndigo.copy(alpha = 0f)),
+            center = Offset(size.width * 0.88f, size.height * 0.05f),
+            radius = size.width * 0.75f,
+          ),
+        radius = size.width * 0.75f,
+        center = Offset(size.width * 0.88f, size.height * 0.05f),
+      )
+      drawCircle(
+        brush =
+          Brush.radialGradient(
+            colors = listOf(MintGreen.copy(alpha = 0.10f), MintGreen.copy(alpha = 0f)),
+            center = Offset(size.width * 0.0f, size.height * 1.24f),
+            radius = size.width * 0.62f,
+          ),
+        radius = size.width * 0.62f,
+        center = Offset(size.width * 0.0f, size.height * 1.24f),
+      )
+    }
+
+    Column(modifier = Modifier.fillMaxWidth().padding(18.dp)) {
+      Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.weight(1f)) {
+          Text(
+            text = strings.handoverReadiness,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.ExtraBold,
+            color = Color.White,
+          )
+          Text(
+            text = rowRange,
+            style = MaterialTheme.typography.labelSmall,
+            color = Color.White.copy(alpha = 0.55f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+        Box(
+          contentAlignment = Alignment.Center,
+          modifier =
+            Modifier.size(32.dp)
+              .clip(CircleShape)
+              .background(Color.White.copy(alpha = 0.10f)),
+        ) {
+          Icon(
+            imageVector = Icons.Default.Assessment,
+            contentDescription = strings.handoverReadiness,
+            tint = MintGreen,
+            modifier = Modifier.size(16.dp),
+          )
+        }
+      }
+
+      Spacer(Modifier.height(14.dp))
+
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(18.dp),
+        modifier = Modifier.fillMaxWidth(),
+      ) {
+        DonutRing(
+          fraction = progress,
+          color = MintGreen,
+          trackColor = Color.White.copy(alpha = 0.12f),
+          strokeWidth = 13.dp,
+          brush = Brush.linearGradient(listOf(MintGreen, AccentIndigoSoft)),
+          modifier = Modifier.size(124.dp),
+        ) {
+          Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+              text = "$pct%",
+              style = MaterialTheme.typography.headlineMedium,
+              fontWeight = FontWeight.ExtraBold,
+              color = Color.White,
+            )
+            Text(
+              text = strings.readySuffix,
+              style = MaterialTheme.typography.labelSmall,
+              fontSize = 9.5.sp,
+              fontWeight = FontWeight.Bold,
+              color = MintGreen,
+            )
+          }
+        }
+
+        Column(modifier = Modifier.weight(1f)) {
+          Row(verticalAlignment = Alignment.Bottom) {
+            Text(
+              text = "$handover",
+              style = MaterialTheme.typography.headlineSmall,
+              fontWeight = FontWeight.ExtraBold,
+              color = Color.White,
+            )
+            Text(
+              text = " ${strings.ofTotal} $totalPiles ${strings.pileUnit}",
+              style = MaterialTheme.typography.labelSmall,
+              color = Color.White.copy(alpha = 0.6f),
+              modifier = Modifier.padding(bottom = 4.dp),
+            )
+          }
+          Text(
+            text = "${strings.remaining} $remaining ${strings.pileUnit}",
+            style = MaterialTheme.typography.labelSmall,
+            fontSize = 10.sp,
+            color = Color.White.copy(alpha = 0.55f),
+          )
+
+          Spacer(Modifier.height(12.dp))
+
+          SegmentedProgressBar(
+            delivered = handover,
+            incomplete = incomplete,
+            remaining = remaining,
+            total = totalPiles,
+          )
+        }
+      }
+
+      Spacer(Modifier.height(14.dp))
+
+      Row(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.fillMaxWidth(),
+      ) {
+        LegendDot(
+          color = MintGreen,
+          label = strings.delivered,
+          modifier = Modifier.weight(1f).testTag("dashboard_handover_piles_card"),
+        )
+        LegendDot(
+          color = AmberAccent,
+          label = strings.incomplete,
+          modifier = Modifier.weight(1f).testTag("dashboard_incomplete_piles_card"),
+        )
+        LegendDot(
+          color = Color.White.copy(alpha = 0.35f),
+          label = strings.remaining,
+          modifier = Modifier.weight(1f),
         )
       }
     }
@@ -721,246 +884,432 @@ private fun CommentStatCard(
 }
 
 @Composable
-private fun DashboardRowsSection(
-  activeBlock: String,
-  activeRow: Int,
-  linePrefix: String,
-  metrics: BlockDashboardMetrics,
-  onSelectRow: (Int) -> Unit,
+private fun SegmentedProgressBar(
+  delivered: Int,
+  incomplete: Int,
+  remaining: Int,
+  total: Int,
 ) {
-  val ext = LocalPilingColors.current
-  val strings = LocalAppStrings.current
-  val rowSummaries =
-    if (metrics.rowSummaries.isNotEmpty()) metrics.rowSummaries
-    else (1..PilingConstants.ROWS).map { RowMetricsSummary(row = it) }
-
-  Column(
-    verticalArrangement = Arrangement.spacedBy(10.dp),
-    modifier = Modifier.fillMaxWidth().testTag("dashboard_rows_section"),
+  val safeTotal = total.coerceAtLeast(1).toFloat()
+  val deliveredWeight = delivered.toFloat() / safeTotal
+  val incompleteWeight = incomplete.toFloat() / safeTotal
+  val remainingWeight = remaining.toFloat() / safeTotal
+  Row(
+    horizontalArrangement = Arrangement.spacedBy(3.dp),
+    modifier = Modifier.fillMaxWidth().height(8.dp),
   ) {
-    Row(
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.SpaceBetween,
-      modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
-    ) {
-      Text(
-        text = "${strings.rowsProgress} · $activeBlock",
-        style = MaterialTheme.typography.titleSmall,
-        fontWeight = FontWeight.ExtraBold,
+    if (deliveredWeight > 0f) {
+      Box(
+        Modifier
+          .weight(deliveredWeight.coerceAtLeast(0.02f))
+          .fillMaxSize()
+          .clip(CircleShape)
+          .background(MintGreen)
       )
     }
-
-    rowSummaries.forEach { summary ->
-      val accent =
-        when (summary.row) {
-          1 -> Color(0xFF0284C7)
-          2 -> Color(0xFF0E8F8A)
-          else -> Color(0xFF6366F1)
-        }
-      SeparatedRowCard(
-        summary = summary,
-        isActive = summary.row == activeRow,
-        linePrefix = linePrefix,
-        accent = accent,
-        onClick = { onSelectRow(summary.row) },
+    if (incompleteWeight > 0f) {
+      Box(
+        Modifier
+          .weight(incompleteWeight.coerceAtLeast(0.02f))
+          .fillMaxSize()
+          .clip(CircleShape)
+          .background(AmberAccent)
+      )
+    }
+    if (remainingWeight > 0f) {
+      Box(
+        Modifier
+          .weight(remainingWeight.coerceAtLeast(0.02f))
+          .fillMaxSize()
+          .clip(CircleShape)
+          .background(Color.White.copy(alpha = 0.16f))
       )
     }
   }
 }
 
 @Composable
-private fun SeparatedRowCard(
+private fun LegendDot(
+  color: Color,
+  label: String,
+  modifier: Modifier = Modifier,
+) {
+  Row(
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(4.dp),
+    modifier = modifier,
+  ) {
+    Box(Modifier.size(6.dp).clip(CircleShape).background(color))
+    Text(
+      text = label,
+      style = MaterialTheme.typography.labelSmall,
+      fontSize = 9.sp,
+      fontWeight = FontWeight.Medium,
+      color = Color.White.copy(alpha = 0.7f),
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+    )
+  }
+}
+
+@Composable
+private fun RowsGaugeCard(
+  rows: List<RowMetricsSummary>,
+  activeRow: Int,
+  perRowPiles: Int,
+  onSelectRow: (Int) -> Unit,
+) {
+  val strings = LocalAppStrings.current
+  val ext = LocalPilingColors.current
+
+  Surface(
+    shape = RoundedCornerShape(24.dp),
+    color = MaterialTheme.colorScheme.surface,
+    border = BorderStroke(1.dp, ext.lineBorder.copy(alpha = 0.7f)),
+    modifier = Modifier.fillMaxWidth().testTag("dashboard_rows_section"),
+  ) {
+    Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+      Text(
+        text = strings.rowsProgress,
+        style = MaterialTheme.typography.titleSmall,
+        fontWeight = FontWeight.ExtraBold,
+        color = MaterialTheme.colorScheme.onSurface,
+      )
+      Spacer(Modifier.height(12.dp))
+      Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+        rows.forEach { summary ->
+          RowGaugeCell(
+            summary = summary,
+            isActive = summary.row == activeRow,
+            perRowPiles = perRowPiles,
+            onClick = { onSelectRow(summary.row) },
+            modifier = Modifier.weight(1f).testTag("dashboard_row_card_${summary.row}"),
+          )
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun RowGaugeCell(
   summary: RowMetricsSummary,
   isActive: Boolean,
-  linePrefix: String,
-  accent: Color,
+  perRowPiles: Int,
   onClick: () -> Unit,
+  modifier: Modifier = Modifier,
 ) {
   val ext = LocalPilingColors.current
   val strings = LocalAppStrings.current
-  val totalPiles = PilingConstants.TOTAL_PILES_PER_ROW
+  val accent =
+    when (summary.row) {
+      1 -> RowAccent1
+      2 -> RowAccent2
+      else -> RowAccent3
+    }
+  val delivered = summary.handoverPilesCount
   val progress =
-    (summary.handoverPilesCount.toFloat() / totalPiles.toFloat()).coerceIn(0f, 1f)
+    (delivered.toFloat() / perRowPiles.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
   val pct = (progress * 100f).toInt()
+  val ringColor = if (isActive) AccentIndigo else accent
 
   Surface(
     onClick = onClick,
-    shape = RoundedCornerShape(16.dp),
-    color = MaterialTheme.colorScheme.surface,
+    shape = RoundedCornerShape(18.dp),
+    color =
+      if (isActive) {
+        if (ext.isDark) CenterTintDark else CenterTintLight
+      } else {
+        MaterialTheme.colorScheme.background
+      },
     border =
       BorderStroke(
-        width = if (isActive) 1.8.dp else 1.dp,
-        color = if (isActive) accent else ext.lineBorder,
+        width = if (isActive) 1.4.dp else 1.dp,
+        color = if (isActive) AccentIndigo.copy(alpha = 0.45f) else ext.lineBorder.copy(alpha = 0.6f),
       ),
-    shadowElevation = if (isActive) 3.dp else 1.dp,
-    modifier = Modifier.fillMaxWidth().testTag("dashboard_row_card_${summary.row}"),
+    modifier = modifier,
   ) {
     Column(
-      modifier =
-        Modifier.fillMaxWidth()
-          .background(
-            if (isActive) accent.copy(alpha = if (ext.isDark) 0.11f else 0.05f)
-            else Color.Transparent
-          )
-          .padding(12.dp),
+      horizontalAlignment = Alignment.CenterHorizontally,
+      modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp, horizontal = 6.dp),
     ) {
-      Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        modifier = Modifier.fillMaxWidth(),
+      DonutRing(
+        fraction = progress,
+        color = ringColor,
+        trackColor = ringColor.copy(alpha = if (ext.isDark) 0.16f else 0.12f),
+        strokeWidth = 7.dp,
+        modifier = Modifier.size(66.dp),
       ) {
-        Box(
-          contentAlignment = Alignment.Center,
-          modifier =
-            Modifier.size(width = 56.dp, height = 36.dp)
-              .clip(RoundedCornerShape(10.dp))
-              .background(accent),
-        ) {
-          Text(
-            text = "ROW ${summary.row}",
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.ExtraBold,
-            color = Color.White,
-          )
-        }
+        Text(
+          text = "$pct%",
+          style = MaterialTheme.typography.labelLarge,
+          fontWeight = FontWeight.ExtraBold,
+          color = ringColor,
+        )
+      }
+      Spacer(Modifier.height(8.dp))
+      Text(
+        text = "${strings.rowLabel} ${summary.row}",
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = FontWeight.ExtraBold,
+        color = MaterialTheme.colorScheme.onSurface,
+        maxLines = 1,
+      )
+      Text(
+        text = "$delivered/$perRowPiles",
+        style = MaterialTheme.typography.labelSmall,
+        fontSize = 9.5.sp,
+        fontWeight = FontWeight.Medium,
+        color = ext.mutedText,
+        maxLines = 1,
+      )
+    }
+  }
+}
 
+private data class NoteStat(
+  val label: String,
+  val count: Int,
+  val color: Color,
+  val tag: String,
+  val onClick: () -> Unit,
+)
+
+@Composable
+private fun NotesRingCard(
+  noteTypeTitles: Map<String, String>,
+  customCommentTypes: List<CustomCommentType>,
+  countsByType: Map<NoteType, Int>,
+  customCounts: Map<String, Int>,
+  notesTotal: Int,
+  onFilterCommentClick: (NoteType) -> Unit,
+  onFilterCustomCommentClick: (String) -> Unit,
+  onOpenAddCustomComment: () -> Unit,
+  onOpenCommentsManager: () -> Unit,
+) {
+  val strings = LocalAppStrings.current
+  val ext = LocalPilingColors.current
+  var showMenu by remember { mutableStateOf(false) }
+
+  val stats = buildList {
+    NoteType.selectable.forEach { type ->
+      add(
+        NoteStat(
+          label = type.displayName(noteTypeTitles, strings.language),
+          count = countsByType[type] ?: 0,
+          color = type.color,
+          tag = "comment_card_${type.key}",
+          onClick = { onFilterCommentClick(type) },
+        )
+      )
+    }
+    customCommentTypes.forEach { ct ->
+      add(
+        NoteStat(
+          label = ct.name,
+          count = customCounts[ct.id] ?: 0,
+          color = PilingMath.parseComposeColor(ct.colorHex, Color(0xFF0EA5E9)),
+          tag = "comment_card_custom_${ct.id}",
+          onClick = { onFilterCustomCommentClick(ct.id) },
+        )
+      )
+    }
+  }
+  val activeTypes = stats.count { it.count > 0 }
+  val subtitle =
+    when {
+      notesTotal <= 0 -> strings.noNotesYet
+      stats.isNotEmpty() ->
+        "$activeTypes ${strings.ofTotal} ${stats.size} ${strings.typesLogged}"
+      else -> ""
+    }
+
+  Surface(
+    shape = RoundedCornerShape(24.dp),
+    color = MaterialTheme.colorScheme.surface,
+    border = BorderStroke(1.dp, ext.lineBorder.copy(alpha = 0.7f)),
+    modifier = Modifier.fillMaxWidth(),
+  ) {
+    Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+      Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.weight(1f)) {
-          Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-          ) {
-            Text(
-              text = "الصف الرئيسي ${summary.row}",
-              style = MaterialTheme.typography.labelLarge,
-              fontWeight = FontWeight.ExtraBold,
-            )
-            if (isActive) {
-              Box(
-                contentAlignment = Alignment.Center,
-                modifier =
-                  Modifier.clip(CircleShape)
-                    .background(accent.copy(alpha = 0.16f))
-                    .padding(horizontal = 7.dp, vertical = 1.dp),
-              ) {
-                Text(
-                  text = "نشط",
-                  fontSize = 9.5.sp,
-                  fontWeight = FontWeight.ExtraBold,
-                  color = accent,
-                )
-              }
-            }
-          }
           Text(
-            text = "${linePrefix}1–${linePrefix}${PilingConstants.LINES}",
+            text = strings.notesDistribution,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.ExtraBold,
+            color = MaterialTheme.colorScheme.onSurface,
+          )
+          Text(
+            text = subtitle,
             style = MaterialTheme.typography.labelSmall,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Medium,
             color = ext.mutedText,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
           )
         }
-
-        Column(horizontalAlignment = Alignment.End) {
-          Text(
-            text = "${summary.handoverPilesCount}/$totalPiles",
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.ExtraBold,
-            color = if (summary.handoverPilesCount > 0) StatusOkGreen else accent,
-          )
-          Text(
-            text = "$pct% ${strings.readySuffix}",
-            fontSize = 9.5.sp,
-            fontWeight = FontWeight.Bold,
-            color = ext.mutedText,
-          )
+        Box {
+          IconButton(
+            onClick = { showMenu = true },
+            modifier = Modifier.size(36.dp).clip(CircleShape),
+          ) {
+            Icon(
+              imageVector = Icons.Default.MoreVert,
+              contentDescription = strings["Notes options"],
+              tint = ext.mutedText,
+              modifier = Modifier.size(20.dp),
+            )
+          }
+          DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+            DropdownMenuItem(
+              text = { Text(strings.addNoteType, style = MaterialTheme.typography.labelLarge) },
+              leadingIcon = {
+                Icon(Icons.Default.Add, contentDescription = null, tint = AccentIndigo)
+              },
+              onClick = {
+                showMenu = false
+                onOpenAddCustomComment()
+              },
+              modifier = Modifier.testTag("dashboard_add_custom_comment_button"),
+            )
+            DropdownMenuItem(
+              text = { Text(strings.renameNotes, style = MaterialTheme.typography.labelLarge) },
+              leadingIcon = {
+                Icon(Icons.Default.Edit, contentDescription = null, tint = ext.mutedText)
+              },
+              onClick = {
+                showMenu = false
+                onOpenCommentsManager()
+              },
+              modifier = Modifier.testTag("dashboard_manage_comments_button"),
+            )
+          }
         }
       }
 
       Spacer(Modifier.height(8.dp))
 
-      // Progress track
-      Box(
-        modifier =
-          Modifier.fillMaxWidth()
-            .height(5.dp)
-            .clip(CircleShape)
-            .background(ext.lineBorder.copy(alpha = 0.55f)),
-      ) {
-        if (progress > 0f) {
-          Box(
-            modifier =
-              Modifier.fillMaxWidth(progress)
-                .height(5.dp)
-                .clip(CircleShape)
-                .background(if (summary.handoverPilesCount == totalPiles) StatusOkGreen else accent),
-          )
+      stats.chunked(3).forEachIndexed { index, rowStats ->
+        if (index > 0) Spacer(Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+          rowStats.forEach { stat ->
+            NoteRingCell(stat = stat, total = notesTotal, modifier = Modifier.weight(1f))
+          }
+          repeat(3 - rowStats.size) { Spacer(Modifier.weight(1f)) }
         }
-      }
-
-      Spacer(Modifier.height(8.dp))
-
-      // Separated per-ROW compact metric chips
-      Row(
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        modifier = Modifier.fillMaxWidth(),
-      ) {
-        RowMiniMetricChip(
-          label = "ملاحظات",
-          value = "${summary.commentedPilesCount}",
-          color = accent,
-          modifier = Modifier.weight(1f),
-        )
-        RowMiniMetricChip(
-          label = "تسليم",
-          value = "${summary.handoverPilesCount}",
-          color = StatusOkGreen,
-          modifier = Modifier.weight(1f),
-        )
-        RowMiniMetricChip(
-          label = "ناقص",
-          value = "${summary.incompletePilesCount}",
-          color = DthOrange,
-          modifier = Modifier.weight(1f),
-        )
-        RowMiniMetricChip(
-          label = "مسافات",
-          value = "${summary.recordedDistancesCount}",
-          color = Color(0xFF0E8F8A),
-          modifier = Modifier.weight(1f),
-        )
       }
     }
   }
 }
 
 @Composable
-private fun RowMiniMetricChip(
-  label: String,
-  value: String,
-  color: Color,
+private fun NoteRingCell(
+  stat: NoteStat,
+  total: Int,
   modifier: Modifier = Modifier,
 ) {
   val ext = LocalPilingColors.current
-  Column(
-    horizontalAlignment = Alignment.CenterHorizontally,
-    modifier =
-      modifier
-        .clip(RoundedCornerShape(9.dp))
-        .background(MaterialTheme.colorScheme.background)
-        .border(0.8.dp, ext.lineBorder, RoundedCornerShape(9.dp))
-        .padding(horizontal = 4.dp, vertical = 5.dp),
+  val share = if (total > 0) stat.count.toFloat() / total.toFloat() else 0f
+  val hasData = stat.count > 0
+
+  Surface(
+    onClick = stat.onClick,
+    shape = RoundedCornerShape(16.dp),
+    color =
+      if (hasData) stat.color.copy(alpha = if (ext.isDark) 0.10f else 0.06f)
+      else Color.Transparent,
+    modifier = modifier.testTag(stat.tag),
   ) {
-    Text(
-      text = value,
-      style = MaterialTheme.typography.labelLarge,
-      fontWeight = FontWeight.ExtraBold,
-      color = if (value != "0") color else ext.mutedText,
+    Column(
+      horizontalAlignment = Alignment.CenterHorizontally,
+      modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp, horizontal = 4.dp),
+    ) {
+      DonutRing(
+        fraction = share,
+        color = stat.color,
+        trackColor =
+          if (hasData) stat.color.copy(alpha = 0.16f) else ext.lineBorder.copy(alpha = 0.7f),
+        strokeWidth = 5.dp,
+        modifier = Modifier.size(52.dp),
+      ) {
+        Text(
+          text = stat.count.toString(),
+          style = MaterialTheme.typography.labelLarge,
+          fontWeight = FontWeight.ExtraBold,
+          color = if (hasData) stat.color else ext.mutedText,
+        )
+      }
+      Spacer(Modifier.height(6.dp))
+      Text(
+        text = stat.label,
+        style = MaterialTheme.typography.labelSmall,
+        fontSize = 9.5.sp,
+        fontWeight = FontWeight.Bold,
+        color = if (hasData) MaterialTheme.colorScheme.onSurface else ext.mutedText,
+        textAlign = TextAlign.Center,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
+    }
+  }
+}
+
+@Composable
+private fun DonutRing(
+  fraction: Float,
+  color: Color,
+  trackColor: Color,
+  strokeWidth: Dp,
+  modifier: Modifier = Modifier,
+  brush: Brush? = null,
+  center: @Composable () -> Unit = {},
+) {
+  val animated by
+    animateFloatAsState(
+      targetValue = fraction.coerceIn(0f, 1f),
+      animationSpec = tween(durationMillis = 900, easing = FastOutSlowInEasing),
+      label = "donutSweep",
     )
-    Text(
-      text = label,
-      fontSize = 9.5.sp,
-      color = ext.mutedText,
-      maxLines = 1,
-    )
+  Box(modifier = modifier, contentAlignment = Alignment.Center) {
+    Canvas(modifier = Modifier.fillMaxSize()) {
+      val stroke = strokeWidth.toPx()
+      val inset = stroke / 2f
+      val arcSize = Size(size.width - stroke, size.height - stroke)
+      val topLeft = Offset(inset, inset)
+      drawArc(
+        color = trackColor,
+        startAngle = 0f,
+        sweepAngle = 360f,
+        useCenter = false,
+        topLeft = topLeft,
+        size = arcSize,
+        style = Stroke(width = stroke),
+      )
+      if (animated > 0.001f) {
+        if (brush != null) {
+          drawArc(
+            brush = brush,
+            startAngle = -90f,
+            sweepAngle = 360f * animated,
+            useCenter = false,
+            topLeft = topLeft,
+            size = arcSize,
+            style = Stroke(width = stroke, cap = StrokeCap.Round),
+          )
+        } else {
+          drawArc(
+            color = color,
+            startAngle = -90f,
+            sweepAngle = 360f * animated,
+            useCenter = false,
+            topLeft = topLeft,
+            size = arcSize,
+            style = Stroke(width = stroke, cap = StrokeCap.Round),
+          )
+        }
+      }
+    }
+    center()
   }
 }

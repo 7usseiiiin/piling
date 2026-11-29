@@ -64,8 +64,8 @@ data class ReportSnapshotEntity(
   val reportTitle: String = "Mechanical pilling self 4",
   val block: String,
   val row: Int,
-  val scopeLabel: String, // "Row 1" | "R1–R3"
-  val modeKey: String, // "list" | "matrix" | "dist" | "circles"
+  val scopeLabel: String, // "Row 1" | "Row 2" | "Row 3"
+  val modeKey: String, // "list" | "matrix" | "dist" | "circles" | "summary" | "issues"
   val reportText: String,
   val noteCount: Int,
   val createdAt: Long,

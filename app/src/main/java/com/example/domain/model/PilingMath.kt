@@ -9,11 +9,26 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.tan
+import com.example.ui.theme.stringsFor
 
 object PilingMath {
-  private val DIR_EN = mapOf("N" to "North", "S" to "South", "E" to "East", "W" to "West")
-  private val DIR_AR = mapOf("N" to "شمال", "S" to "جنوب", "E" to "شرق", "W" to "غرب")
   private val NUMERIC_REGEX = Regex("^[-+]?\\d+(\\.\\d+)?$")
+
+  private fun texts(language: String) = stringsFor(language)
+
+  private fun unitLabel(isMeters: Boolean, language: String): String =
+    if (isMeters) texts(language)["m"] else texts(language)["cm"]
+
+  private fun towardText(move: Int, pile: Int, pilesCount: Int, language: String): String {
+    val target =
+      if (move > 0) {
+        if (pile < pilesCount) pile + 1 else pile - 1
+      } else {
+        if (pile > 1) pile - 1 else 2
+      }
+    val away = (move > 0 && pile == pilesCount) || (move < 0 && pile == 1)
+    return texts(language).format(if (away) "away from P%1\$d" else "toward P%1\$d", target)
+  }
 
   fun normalizeLinePrefix(raw: String?): String {
     val trimmed = raw?.trim().orEmpty()
@@ -60,7 +75,7 @@ object PilingMath {
         else -> sb.append(ch)
       }
     }
-    return sb.toString().toDoubleOrNull()
+    return sb.toString().toDoubleOrNull()?.takeIf { it.isFinite() }
   }
 
   fun distStatus(
@@ -80,11 +95,16 @@ object PilingMath {
     return DistStatus.OK
   }
 
-  fun rangeText(gapIndex: Int, limits: Map<Int, DistanceLimit>): String {
+  fun rangeText(
+    gapIndex: Int,
+    limits: Map<Int, DistanceLimit>,
+    language: String = "ar",
+  ): String {
     val lim = limits[gapIndex] ?: return ""
     if (lim.min.isBlank() && lim.max.isBlank()) return ""
-    val lo = lim.min.ifBlank { "؟" }
-    val hi = lim.max.ifBlank { "؟" }
+    val unknown = if (language == "en") "?" else "؟"
+    val lo = lim.min.ifBlank { unknown }
+    val hi = lim.max.ifBlank { unknown }
     return "$lo – $hi"
   }
 
@@ -219,6 +239,7 @@ object PilingMath {
     vals: DoubleArray,
     limits: Map<Int, DistanceLimit>,
     siteDirections: SiteDirections = SiteDirections(),
+    language: String = "ar",
   ): String =
     movePlanText(
       vals = vals.toList(),
@@ -228,6 +249,7 @@ object PilingMath {
         if (vals.size >= PilingConstants.EXTERIOR_COLS - 1) PilingConstants.EXTERIOR_MID
         else PilingConstants.MID,
       siteDirections = siteDirections,
+      language = language,
     )
 
   /** Returns "N" or "S" based on SiteDirections for P1 vs P11/P12. */
@@ -244,28 +266,34 @@ object PilingMath {
       if (colsCount >= PilingConstants.EXTERIOR_COLS) PilingConstants.EXTERIOR_MID
       else PilingConstants.MID,
     siteDirections: SiteDirections = SiteDirections(),
+    language: String = "ar",
   ): String {
+    val strings = texts(language)
     val moves = solvePartialLineMoves(vals, limits, colsCount = colsCount, midCol = midCol)
-      ?: return "⚠ المسافات بعيدة جدًا عن الحدود، راجع القياسات."
+      ?: return strings["⚠ Distances are too far from the limits; review the measurements."]
     val n = colsCount
     val mv = mutableListOf<String>()
     val ch = mutableListOf<String>()
     for (i in 1..n) {
       val di = moves[i]
       if (di != 0) {
-        val toward =
-          if (di > 0) {
-            if (i < n) "نحو P${i + 1}" else "بعيدًا عن P${i - 1}"
-          } else {
-            if (i > 1) "نحو P${i - 1}" else "بعيدًا عن P2"
-          }
+        val toward = towardText(di, i, n, language)
         val code = moveDirectionCode(di, siteDirections)
         val arrow = siteDirections.northSouthArrow(code)
-        val labelAr = siteDirections.dirLabelAr(code)
-        val dirAr = if (arrow == "←") "$labelAr ←" else "$labelAr →"
+        val dir = "${siteDirections.dirLabel(code, language)} $arrow"
         val cmStr = formatMoveCm(abs(di) / 10.0)
-        val centerTag = if (i == midCol) " (السنتر — أسوأ الحالات)" else ""
-        mv.add("• تحريك $cmStr سم P$i ($toward · $dirAr)$centerTag")
+        val centerTag =
+          if (i == midCol) strings[" (Center — worst case)"] else ""
+        mv.add(
+          strings.format(
+            "• Move %1\$s cm P%2\$d (%3\$s · %4\$s)%5\$s",
+            cmStr,
+            i,
+            toward,
+            dir,
+            centerTag,
+          )
+        )
       }
     }
     for (i in 1 until n) {
@@ -276,10 +304,10 @@ object PilingMath {
         ch.add("P$i–P${i + 1}: ${formatMetersFromMm(m)} → ${formatMetersFromMm(nm)}")
       }
     }
-    if (mv.isEmpty()) return "✓ المسافات المدخلة ضمن الحدود."
-    return "تعليمات التحريك (تُضاف تلقائيًا في التقرير):\n" +
+    if (mv.isEmpty()) return strings["✓ Entered distances are within limits."]
+    return strings["Movement instructions (automatically added to the report):"] + "\n" +
       mv.joinToString("\n") +
-      "\nالمسافات بعد التحريك:\n" +
+      "\n" + strings["Distances after movement:"] + "\n" +
       ch.joinToString("\n")
   }
 
@@ -291,10 +319,12 @@ object PilingMath {
     fixedSlopeRow: SlopeRowData?,
     siteDirections: SiteDirections = SiteDirections(),
     centerCol: Int? = null,
+    language: String = "ar",
   ): String {
+    val strings = texts(language)
     val filledCount = vals.count { it != null }
     if (filledCount == 0) {
-      return "أدخل مسافة واحدة على الأقل لتظهر تعليمات التحريك وتُضاف تلقائيًا للتقارير."
+      return strings["Enter at least one distance to show movement instructions and add them automatically to reports."]
     }
 
     fun lim(g: Int): Pair<Double?, Double?> {
@@ -324,9 +354,16 @@ object PilingMath {
     val sections = mutableListOf<String>()
     sections.add(
       when {
-        !hasLim -> "حدّد الحدود الثابتة من ⚙ الحدود لتظهر تعليمات التحريك وتُضاف تلقائيًا."
-        anyBad -> movePlanText(vals, limits, colsCount = colsCount, midCol = midIdx, siteDirections = siteDirections)
-        else -> "✓ المسافات المدخلة ($filledCount من ${colsCount - 1}) ضمن الحدود."
+        !hasLim -> strings["Set fixed limits from ⚙ Limits to show movement instructions and add them automatically."]
+        anyBad -> movePlanText(
+          vals,
+          limits,
+          colsCount = colsCount,
+          midCol = midIdx,
+          siteDirections = siteDirections,
+          language = language,
+        )
+        else -> strings.format("✓ Entered distances (%1\$d of %2\$d) are within limits.", filledCount, colsCount - 1)
       }
     )
 
@@ -336,43 +373,77 @@ object PilingMath {
     if (midIdx == 0) {
       // Center disabled for this row — no slope task.
     } else if (actualSlope == null || av == null || rel.isEmpty()) {
-      sections.add("ميل السنتر الفعلي غير مُدخل لهذا الخط (من نقطة P$midIdx).")
+      sections.add(strings.format("Actual center slope is not entered for this line (from point P%1\$d).", midIdx))
     } else if (dv == null) {
-      sections.add("لا يوجد ميل ثابت لهذا الخط لمقارنته.")
+      sections.add(strings["There is no fixed slope for this line to compare."])
     } else {
       val diff = abs((90.0 - dv) - if (rel == "opp") -(90.0 - av) else (90.0 - av))
       if (diff < 0.005) {
-        sections.add("✓ ميل السنتر مطابق: لا تعديل.")
+        sections.add(strings["✓ Center slope matches: no adjustment needed."])
       } else {
         val vLeft = vals.getOrNull(midIdx - 2)
         val vRight = vals.getOrNull(midIdx - 1)
-        val relText = if (rel == "opp") "معكوس" else "مطابق"
+        val relText = strings[if (rel == "opp") "Reversed" else "Matching"]
         val diffStr = String.format(Locale.US, "%.2f", diff)
         if (vLeft != null && vRight != null) {
           val x = ((vLeft + vRight) / 2.0) * tan(diff * Math.PI / 180.0)
           val cm = formatMoveCm(x * 100.0)
           val aOverflow = max(overflow(midIdx - 1, vLeft + x), overflow(midIdx, vRight - x))
           val bOverflow = max(overflow(midIdx - 1, vLeft - x), overflow(midIdx, vRight + x))
-          val oA = "زِد P${midIdx - 1}–P$midIdx بـ $cm سم وانقص P$midIdx–P${midIdx + 1} بنفس المقدار"
-          val oB = "انقص P${midIdx - 1}–P$midIdx بـ $cm سم وزِد P$midIdx–P${midIdx + 1} بنفس المقدار"
-          val header = "ميل السنتر $relText بفرق $diffStr° ≈ $cm سم. لتعديله بدون تحريك P$midIdx:\n"
+          val oA = strings.format(
+            "Increase P%1\$d–P%2\$d by %3\$s cm and decrease P%2\$d–P%4\$d by the same amount",
+            midIdx - 1,
+            midIdx,
+            cm,
+            midIdx + 1,
+          )
+          val oB = strings.format(
+            "Decrease P%1\$d–P%2\$d by %3\$s cm and increase P%2\$d–P%4\$d by the same amount",
+            midIdx - 1,
+            midIdx,
+            cm,
+            midIdx + 1,
+          )
+          val header = strings.format(
+            "Center slope %1\$s with difference %2\$s° ≈ %3\$s cm. To adjust it without moving P%4\$d:\n",
+            relText,
+            diffStr,
+            cm,
+            midIdx,
+          )
           if (!hasLim) {
-            sections.add("$header$oA\nأو العكس: $oB")
+            sections.add("$header$oA\n${strings["or the reverse"]}: $oB")
           } else {
             val best = min(aOverflow, bOverflow)
             val opt = if (aOverflow <= bOverflow) oA else oB
             if (best <= 0.0005) {
-              val extra = if (aOverflow == bOverflow) "\nأو العكس: $oB" else ""
-              sections.add("$header$opt$extra\n✓ ضمن الحدود.")
+              val extra = if (aOverflow == bOverflow) "\n${strings["or the reverse"]}: $oB" else ""
+              sections.add("$header$opt$extra\n${strings["✓ Within limits."]}")
             } else {
               val pMidCm = formatMoveCm(best * 100.0)
               sections.add(
-                "⚠ تعديل المسافات لا يكفي (ميل السنتر $relText بفرق $diffStr°): تحريك $pMidCm سم P$midIdx فقط، مع $opt"
+                strings.format(
+                  "⚠ Adjusting distances is not enough (center slope %1\$s with difference %2\$s°): move P%3\$d only by %4\$s cm, with %5\$s",
+                  relText,
+                  diffStr,
+                  midIdx,
+                  pMidCm,
+                  opt,
+                )
               )
             }
           }
         } else {
-          sections.add("ميل السنتر $relText بفرق $diffStr° — أدخل مسافتي P${midIdx - 1}→P$midIdx و P$midIdx→P${midIdx + 1} لحساب التعديل بالسم.")
+          sections.add(
+            strings.format(
+              "Center slope %1\$s with difference %2\$s° — enter distances P%3\$d→P%4\$d and P%4\$d→P%5\$d to calculate the adjustment in cm.",
+              relText,
+              diffStr,
+              midIdx - 1,
+              midIdx,
+              midIdx + 1,
+            )
+          )
         }
       }
     }
@@ -422,7 +493,7 @@ object PilingMath {
             .map { d ->
               val n = dth.dirs[d].orEmpty().trim()
               val arrow = siteDirections.arrowFor(d)
-              val dirWithArrow = if (arrow.isNotEmpty()) "${DIR_EN[d] ?: d} $arrow" else (DIR_EN[d] ?: d)
+              val dirWithArrow = if (arrow.isNotEmpty()) "${siteDirections.dirLabelEn(d)} $arrow" else siteDirections.dirLabelEn(d)
               dirWithArrow + if (n.isNotEmpty()) " $n cm" else ""
             }
         parts.add("Shift" + if (ds.isNotEmpty()) " ${ds.joinToString(" + ")}" else "")
@@ -439,57 +510,12 @@ object PilingMath {
     col: Int,
     notes: PileNotes,
     siteDirections: SiteDirections = SiteDirections(),
+    language: String = "ar",
   ): String {
+    val detail = formatArabicDetail(type, notes, siteDirections, language)
     return when (type) {
-      NoteType.DIST -> {
-        val o = notes.dist ?: return "$col"
-        val d = o.v.trim()
-        val unitAr = if (o.unit == "m") "م" else "سم"
-        val dirAr = siteDirections.dirLabelAr(o.dir)
-        val arrow = siteDirections.northSouthArrow(o.dir)
-        "$col" + if (d.isNotEmpty()) " — تحريك $d $unitAr $dirAr $arrow" else ""
-      }
-      NoteType.AUGER -> {
-        val a = notes.auger ?: return "$col"
-        val ap = mutableListOf<String>()
-        if (a.sg == "y") ap.add("Signed") else if (a.sg == "n") ap.add("Unsigned")
-        if (a.note.isNotBlank()) ap.add(a.note.trim())
-        "$col" + if (ap.isNotEmpty()) " (${ap.joinToString(", ")})" else ""
-      }
-      NoteType.DTH -> {
-        val d = notes.dth ?: return "$col"
-        val s = formatDthEnglish(d, siteDirections)
-        "$col" + if (s.isNotEmpty()) " ($s)" else ""
-      }
-      NoteType.SIGN -> {
-        val v = notes.sign.orEmpty().trim()
-        "$col" + if (v.isNotEmpty()) " ($v)" else ""
-      }
-      NoteType.LEVEL -> {
-        val v = numUnit(type, notes.level.orEmpty(), "cm")
-        "$col" + if (v.isNotEmpty()) " ($v)" else ""
-      }
-      NoteType.ALIGNMENT -> {
-        val parsed = parseAlignmentNote(notes.alignment)
-        val formatted =
-          if (parsed.dir == "W" || parsed.dir == "E") {
-            val dirEn = siteDirections.dirLabelEn(parsed.dir)
-            val arrow = siteDirections.eastWestArrow(parsed.dir)
-            val amt = if (parsed.v.isNotEmpty()) " ${parsed.v} cm" else ""
-            "Move $dirEn$amt $arrow"
-          } else {
-            numUnit(type, parsed.legacyText, "cm")
-          }
-        "$col" + if (formatted.isNotEmpty()) " ($formatted)" else ""
-      }
-      NoteType.READY -> {
-        val v = notes.ready.orEmpty().trim()
-        "$col" + if (v.isNotEmpty()) " ($v)" else ""
-      }
-      NoteType.HANDOVER -> {
-        val v = notes.handover.orEmpty().trim()
-        "$col" + if (v.isNotEmpty()) " ($v)" else ""
-      }
+      NoteType.DIST -> "$col" + if (detail.isNotEmpty()) " — $detail" else ""
+      else -> "$col" + if (detail.isNotEmpty()) " ($detail)" else ""
     }
   }
 
@@ -497,16 +523,27 @@ object PilingMath {
     type: NoteType,
     notes: PileNotes,
     siteDirections: SiteDirections = SiteDirections(),
+    language: String = "ar",
+  ): String = formatNoteDetail(type, notes, siteDirections, language)
+
+  private fun formatNoteDetail(
+    type: NoteType,
+    notes: PileNotes,
+    siteDirections: SiteDirections,
+    language: String,
   ): String {
+    val strings = texts(language)
+    val english = language == "en"
+    val separator = if (english) ", " else " · "
     return when (type) {
       NoteType.DIST -> {
         val o = notes.dist ?: return ""
         val d = o.v.trim()
         if (d.isEmpty()) return ""
-        val unitAr = if (o.unit == "m") "م" else "سم"
-        val dirAr = siteDirections.dirLabelAr(o.dir)
+        val unit = unitLabel(o.unit == "m", language)
+        val dir = siteDirections.dirLabel(o.dir, language)
         val arrow = siteDirections.northSouthArrow(o.dir)
-        "تحريك $d $unitAr $dirAr $arrow"
+        strings.format("Move %1\$s %2\$s %3\$s %4\$s", d, unit, dir, arrow)
       }
       NoteType.DTH -> {
         val x = notes.dth ?: return ""
@@ -516,38 +553,44 @@ object PilingMath {
             val ds =
               listOf("N", "S", "E", "W")
                 .filter { x.dirs.containsKey(it) }
-                .map { k ->
-                  val n = x.dirs[k].orEmpty().trim()
-                  val arrow = siteDirections.arrowFor(k)
-                  val dirLabel = if (arrow.isNotEmpty()) "${DIR_AR[k] ?: k} $arrow" else (DIR_AR[k] ?: k)
-                  dirLabel + if (n.isNotEmpty()) " $n سم" else ""
+                .map { key ->
+                  val n = x.dirs[key].orEmpty().trim()
+                  val arrow = siteDirections.arrowFor(key)
+                  val dir = siteDirections.dirLabel(key, language)
+                  val withArrow = if (arrow.isNotEmpty()) "$dir $arrow" else dir
+                  withArrow + if (n.isNotEmpty()) " $n ${unitLabel(false, language)}" else ""
                 }
-            parts.add("ترحيل" + if (ds.isNotEmpty()) ": ${ds.joinToString("، ")}" else "")
+            val shift = strings["Shift"]
+            parts.add(
+              if (english) shift + if (ds.isNotEmpty()) " ${ds.joinToString(" + ")}" else ""
+              else shift + if (ds.isNotEmpty()) ": ${ds.joinToString("، ")}" else ""
+            )
           }
-          "down" -> parts.add("حفر لأسفل")
+          "down" -> parts.add(strings["Drill down"])
         }
-        if (x.sg == "y") parts.add("تم التوقيع") else if (x.sg == "n") parts.add("بدون توقيع")
+        if (x.sg == "y") parts.add(strings["Signed"]) else if (x.sg == "n") parts.add(strings["Unsigned"])
         if (x.note.isNotBlank()) parts.add(x.note.trim())
-        parts.joinToString(" · ")
+        parts.joinToString(separator)
       }
       NoteType.AUGER -> {
         val x = notes.auger ?: return ""
         val parts = mutableListOf<String>()
-        if (x.sg == "y") parts.add("تم التوقيع") else if (x.sg == "n") parts.add("بدون توقيع")
+        if (x.sg == "y") parts.add(strings["Signed"]) else if (x.sg == "n") parts.add(strings["Unsigned"])
         if (x.note.isNotBlank()) parts.add(x.note.trim())
-        parts.joinToString(" · ")
+        parts.joinToString(separator)
       }
       NoteType.SIGN -> notes.sign.orEmpty().trim()
-      NoteType.LEVEL -> numUnit(type, notes.level.orEmpty(), "سم")
+      NoteType.LEVEL -> numUnit(type, notes.level.orEmpty(), unitLabel(false, language))
       NoteType.ALIGNMENT -> {
         val parsed = parseAlignmentNote(notes.alignment)
         if (parsed.dir == "W" || parsed.dir == "E") {
-          val dirAr = siteDirections.dirLabelAr(parsed.dir)
+          val dir = siteDirections.dirLabel(parsed.dir, language)
           val arrow = siteDirections.eastWestArrow(parsed.dir)
-          val amt = if (parsed.v.isNotEmpty()) " ${parsed.v} سم" else ""
-          "تحريك لل${dirAr}$amt $arrow"
+          val amount =
+            if (parsed.v.isNotEmpty()) " ${parsed.v} ${unitLabel(false, language)}" else ""
+          strings.format("Move toward %1\$s%2\$s %3\$s", dir, amount, arrow)
         } else {
-          numUnit(type, parsed.legacyText, "سم")
+          numUnit(type, parsed.legacyText, unitLabel(false, language))
         }
       }
       NoteType.READY -> notes.ready.orEmpty().trim()
@@ -555,10 +598,35 @@ object PilingMath {
     }
   }
 
+  /** Imperative task title; the historical name remains for source compatibility. */
+  fun instructionTitleAr(
+    type: NoteType,
+    notes: PileNotes,
+    language: String = "ar",
+  ): String {
+    val strings = texts(language)
+    return when (type) {
+      NoteType.DTH ->
+        when (notes.dth?.mode) {
+          "down" -> strings["Drill down with DTH"]
+          "shift" -> strings["Shift pile (DTH drilling)"]
+          else -> strings["Drill with DTH"]
+        }
+      NoteType.AUGER -> strings["Auger drilling"]
+      NoteType.SIGN -> strings["Sign pile"]
+      NoteType.ALIGNMENT -> strings["Shift alignment"]
+      NoteType.LEVEL -> strings["Adjust level"]
+      NoteType.READY -> strings["Prepare pile for concrete"]
+      NoteType.DIST -> strings["Shift pile (distance)"]
+      NoteType.HANDOVER -> strings["Ready for handover"]
+    }
+  }
+
   fun matrixTokenLabel(
     type: NoteType,
     notes: PileNotes,
     siteDirections: SiteDirections = SiteDirections(),
+    language: String = "ar",
   ): String {
     return when (type) {
       NoteType.LEVEL -> {
@@ -578,7 +646,7 @@ object PilingMath {
       NoteType.DIST -> {
         val od = notes.dist ?: return "D"
         val v = od.v.trim()
-        val unit = if (od.unit == "m") "م" else "سم"
+        val unit = unitLabel(od.unit == "m", language)
         val arrow = siteDirections.northSouthArrow(od.dir)
         if (v.isNotEmpty()) {
           if (arrow == "→") "D $v$unit →" else "← D $v$unit"
@@ -587,7 +655,7 @@ object PilingMath {
         }
       }
       NoteType.READY, NoteType.HANDOVER -> "✓"
-      else -> type.matrixSymbol
+      else -> type.matrixSymbol(language)
     }
   }
 
@@ -605,6 +673,9 @@ object PilingMath {
     centerCol: Int? = null,
     hiddenNoteKeys: Set<String> = emptySet(),
     hiddenCustomIds: Set<String> = emptySet(),
+    visibleExteriorLines: Set<Int> = PilingConstants.ALL_EXTERIOR_LINES,
+    tJointLines: Set<Int> = emptySet(),
+    language: String = "ar",
   ): String {
     return buildScopedTextReport(
       block = block,
@@ -620,6 +691,9 @@ object PilingMath {
       centerByRow = if (centerCol != null) mapOf(row to centerCol) else emptyMap(),
       hiddenNoteKeys = hiddenNoteKeys,
       hiddenCustomIds = hiddenCustomIds,
+      visibleExteriorLines = visibleExteriorLines,
+      tJointLines = tJointLines,
+      language = language,
     )
   }
 
@@ -637,8 +711,14 @@ object PilingMath {
     centerByRow: Map<Int, Int> = emptyMap(),
     hiddenNoteKeys: Set<String> = emptySet(),
     hiddenCustomIds: Set<String> = emptySet(),
+    visibleExteriorLines: Set<Int> = PilingConstants.ALL_EXTERIOR_LINES,
+    tJointLines: Set<Int> = emptySet(),
+    language: String = "ar",
   ): String {
     val prefix = normalizeLinePrefix(linePrefix)
+    val strings = texts(language)
+    fun lineVisible(line: Int): Boolean =
+      !PilingConstants.isExteriorLine(line) || line in visibleExteriorLines
     fun centerFor(r: Int, line: Int): Int = PilingConstants.centerColFor(line, r, centerByRow)
     val safeTitle = reportTitle.trim().ifEmpty { "Mechanical pilling self 4" }
     val rows = if (scopeRow != null) listOf(scopeRow) else listOf(1, 2, 3)
@@ -648,7 +728,7 @@ object PilingMath {
     val commentedLinesByRow = mutableMapOf<Int, MutableSet<Int>>()
     rows.forEach { r ->
       cellsByRow[r].orEmpty().forEach { (coord, notes) ->
-        if (notes.hasAnyComment()) {
+        if (lineVisible(coord.line) && notes.hasAnyComment()) {
           items.add(RowItem(r, coord.line, coord.col, notes))
           commentedLinesByRow.getOrPut(r) { mutableSetOf() }.add(coord.line)
         }
@@ -665,6 +745,14 @@ object PilingMath {
         "━━━━━━━━━━━━",
       )
     var any = false
+    val visibleTJointLines =
+      tJointLines.filter { it in 1..PilingConstants.LINES && lineVisible(it) }.sorted()
+    if (visibleTJointLines.isNotEmpty()) {
+      any = true
+      out.add("")
+      out.add("*${strings["T-Jointing lines"]}* (${visibleTJointLines.size})")
+      out.add("• ${visibleTJointLines.joinToString(" · ") { "$prefix$it" }}")
+    }
 
     for (type in NoteType.entries) {
       if (type == NoteType.HANDOVER || type.key in hiddenNoteKeys) continue
@@ -672,7 +760,7 @@ object PilingMath {
       if (list.isEmpty()) continue
       any = true
       out.add("")
-      val sectionHeading = noteTypeTitles[type.key]?.trim()?.takeIf { it.isNotEmpty() } ?: type.englishName
+      val sectionHeading = type.displayName(noteTypeTitles, language)
       out.add("*$sectionHeading* (${list.size})")
       for (r in rows) {
         val rList = list.filter { it.row == r }
@@ -685,9 +773,9 @@ object PilingMath {
         for ((line, piles) in byLine) {
           val formatted =
             piles.joinToString(", P") { (col, notes) ->
-              formatReportPileEnglish(type, col, notes, siteDirections = siteDirections)
+              formatReportPileEnglish(type, col, notes, siteDirections, language)
             }
-          val extTag = PilingConstants.lineLabelSuffix(line)
+          val extTag = PilingConstants.lineLabelSuffix(line, language)
           out.add("• *${prefix}$line*$extTag P$formatted")
         }
       }
@@ -724,8 +812,36 @@ object PilingMath {
               val trimmed = noteVal.trim()
               if (trimmed.isNotEmpty()) "$col ($trimmed)" else "$col"
             }
-          val extTag = PilingConstants.lineLabelSuffix(line)
+          val extTag = PilingConstants.lineLabelSuffix(line, language)
           out.add("• *${prefix}$line*$extTag P$formatted")
+        }
+      }
+    }
+
+    val implicitHandoverByRow = mutableMapOf<Int, MutableMap<Int, MutableList<Int>>>()
+    rows.forEach { r ->
+      cellsByRow[r].orEmpty().keys.map { it.line }.distinct().filter(::lineVisible).forEach { line ->
+        val colsCount = PilingConstants.colsForLine(line)
+        val piles =
+          (1..colsCount).filter { col ->
+            isImplicitHandoverPile(line, col, cellsByRow[r].orEmpty(), centerCol = centerFor(r, line))
+          }
+        if (piles.isNotEmpty()) {
+          implicitHandoverByRow.getOrPut(r) { mutableMapOf() }[line] = piles.toMutableList()
+        }
+      }
+    }
+    val implicitHandoverCount = implicitHandoverByRow.values.sumOf { it.values.sumOf { cols -> cols.size } }
+    if (implicitHandoverCount > 0) {
+      any = true
+      out.add("")
+      out.add("*${strings.format("Ready for Handover (Auto) (%1\$d)", implicitHandoverCount)}*")
+      rows.forEach { r ->
+        val lines = implicitHandoverByRow[r].orEmpty()
+        if (lines.isNotEmpty() && rows.size > 1) out.add("▫️ *R$r*")
+        lines.toSortedMap().forEach { (line, piles) ->
+          val extTag = PilingConstants.lineLabelSuffix(line, language)
+          out.add("• *${prefix}$line*$extTag P${piles.joinToString(", P")}")
         }
       }
     }
@@ -745,6 +861,7 @@ object PilingMath {
       val candidateLines =
         (actMap.keys + commentedLinesByRow[r].orEmpty())
           .distinct()
+          .filter(::lineVisible)
           .sorted()
       for (line in candidateLines) {
         val act = actMap[line]?.takeIf { it.v.isNotBlank() || it.rel.isNotBlank() }
@@ -760,12 +877,13 @@ object PilingMath {
     if (hasAnyActual) any = true
     if (any && slopeEntries.isNotEmpty()) {
       out.add("")
-      out.add("*Slope Degrees* (${slopeEntries.size})")
+      out.add("*${strings.format("Slope Degrees (%1\$d)", slopeEntries.size)}*")
       for (entry in slopeEntries) {
         val fixedPart =
           entry.fixedVal?.let { fv ->
             val arrow = siteDirections.northSouthArrow(if (entry.fixedDir == 'S') "S" else "N")
-            " (Fixed $arrow${String.format(Locale.US, "%.2f", fv)}°)"
+            val fixedValue = "$arrow${String.format(Locale.US, "%.2f", fv)}°"
+            " (${strings.format("Fixed %1\$s", fixedValue)})"
           }.orEmpty()
         val centerCol = centerFor(entry.row, entry.line)
         val actualPart =
@@ -774,20 +892,20 @@ object PilingMath {
             val vStr = if (act.v.isNotBlank()) "$sym${act.v}°" else ""
             val relStr =
               when (act.rel) {
-                "same" -> " (Matching)"
-                "opp" -> " (Reversed)"
+                "same" -> " (${strings["Matching"]})"
+                "opp" -> " (${strings["Reversed"]})"
                 else -> ""
               }
             val tip = if (centerCol > 0) " — [P$centerCol]" else ""
-            "$tip ${"Actual $vStr$relStr".trim()}"
+            "$tip ${"${strings["Actual"]} $vStr$relStr".trim()}"
           }.orEmpty()
         val rowPrefix = if (rows.size > 1) "*R${entry.row}* " else ""
-        val extTag = PilingConstants.lineLabelSuffix(entry.line)
+        val extTag = PilingConstants.lineLabelSuffix(entry.line, language)
         out.add("• $rowPrefix*${prefix}${entry.line}*$extTag$fixedPart$actualPart")
       }
     }
 
-    return if (!any) "لا توجد ملاحظات مسجلة في هذا النطاق." else out.joinToString("\n")
+    return if (!any) strings["No comments are recorded in this scope."] else out.joinToString("\n")
   }
 
   fun hasRecordedGap(line: Int, gap: Int, cells: Map<PointCoord, PileNotes>): Boolean {
@@ -835,6 +953,13 @@ object PilingMath {
     return notes == null || !notes.hasNonHandoverComment()
   }
 
+  /**
+   * A stored handover flag only counts while the pile carries no other comment;
+   * any recorded comment on the pile blocks it from being ready for handover.
+   */
+  fun isExplicitHandoverPile(notes: PileNotes?): Boolean =
+    notes?.handover != null && !notes.hasNonHandoverComment()
+
   fun buildStructuredLineInstructions(
     line: Int,
     linePrefix: String = PilingConstants.DEFAULT_LINE_PREFIX,
@@ -849,10 +974,12 @@ object PilingMath {
     centerCol: Int? = null,
     hiddenNoteKeys: Set<String> = emptySet(),
     hiddenCustomIds: Set<String> = emptySet(),
+    language: String = "ar",
   ): List<LineInstructionGroup> {
     val colsCount = PilingConstants.colsForLine(line)
     val midCol = centerCol ?: PilingConstants.centerColForLine(line)
     val prefix = normalizeLinePrefix(linePrefix)
+    val strings = texts(language)
     val groups = mutableListOf<LineInstructionGroup>()
     var nextPriority = 1
 
@@ -892,8 +1019,8 @@ object PilingMath {
           LineInstructionItem(
             priorityOrder = 1,
             badge = "${prefix}$line",
-            title = "تنبيه حدود المسافات",
-            detail = "المسافات المدخلة بعيدة عن الحدود المسموحة (±30 سم) — راجع القياسات.",
+            title = strings["Distance limit warning"],
+            detail = strings["Entered distances are too far from the allowed limits (±30 cm) — review the measurements."],
             accentHex = "#C92A2A",
           )
         )
@@ -902,23 +1029,19 @@ object PilingMath {
         for (c in 1..colsCount) {
           val di = moves[c]
           if (di != 0) {
-            val toward =
-              if (di > 0) {
-                if (c < colsCount) "نحو P${c + 1}" else "بعيدًا عن P${c - 1}"
-              } else {
-                if (c > 1) "نحو P${c - 1}" else "بعيدًا عن P2"
-              }
+            val toward = towardText(di, c, colsCount, language)
             val code = moveDirectionCode(di, siteDirections)
             val arrow = siteDirections.northSouthArrow(code)
-            val labelAr = siteDirections.dirLabelAr(code)
+            val directionLabel = siteDirections.dirLabel(code, language)
             val cmStr = formatMoveCm(abs(di) / 10.0)
-            val centerNote = if (c == midCol) " (السنتر — تجنب تحريكه قدر الإمكان)" else ""
+            val centerNote =
+              if (c == midCol) strings[" (Center — worst case)"] else ""
             distTasks.add(
               LineInstructionItem(
                 priorityOrder = order++,
                 badge = "P$c",
-                title = "تحريك $cmStr سم ($labelAr $arrow)",
-                detail = "اتجاه الحركة: $toward$centerNote",
+                title = strings.format("Move %1\$s cm P%2\$d (%3\$s %4\$s)", cmStr, c, directionLabel, arrow),
+                detail = strings.format("Movement direction: %1\$s%2\$s", toward, centerNote),
                 accentHex = NoteType.DIST.colorHex,
               )
             )
@@ -931,15 +1054,25 @@ object PilingMath {
           val m = (raw * 1000.0).roundToInt()
           val nm = m + moves[i + 1] - moves[i]
           if (nm != m) {
-            changedGaps.add("P$i → P${i + 1}: ${formatMetersFromMm(m)} م ⇐ ${formatMetersFromMm(nm)} م")
+            val unit = unitLabel(true, language)
+            changedGaps.add(
+              strings.format(
+                "P%1\$d → P%2\$d: %3\$s %4\$s ⇐ %5\$s %4\$s",
+                i,
+                i + 1,
+                formatMetersFromMm(m),
+                unit,
+                formatMetersFromMm(nm),
+              )
+            )
           }
         }
         if (changedGaps.isNotEmpty()) {
           distTasks.add(
             LineInstructionItem(
               priorityOrder = order,
-              badge = "النتيجة",
-              title = "المسافات المتوقعة بعد التحريك",
+              badge = strings["Result"],
+              title = strings["Distances after movement"],
               detail = changedGaps.joinToString("\n"),
               accentHex = "#0B7A3B",
             )
@@ -949,8 +1082,12 @@ object PilingMath {
             LineInstructionItem(
               priorityOrder = 1,
               badge = "✓",
-              title = "المسافات ضمن الحدود",
-              detail = "جميع المسافات المدخلة ($filledGapsCount من ${colsCount - 1}) مطابقة ولا يلزم تحريك.",
+              title = strings["Distances are within limits"],
+              detail = strings.format(
+                "All entered distances (%1\$d of %2\$d) are within limits and need no movement.",
+                filledGapsCount,
+                colsCount - 1,
+              ),
               accentHex = "#0B7A3B",
             )
           )
@@ -961,8 +1098,8 @@ object PilingMath {
         LineInstructionItem(
           priorityOrder = 1,
           badge = "${filledGapsCount}/${colsCount - 1}",
-          title = "تم تسجيل مسافات بدون حدود",
-          detail = "حدّد الحدود الثابتة من ⚙ الحدود لحساب تعليمات التحريك بالسم.",
+          title = strings["Distances recorded without limits"],
+          detail = strings["Set fixed limits from ⚙ Limits to calculate movement instructions in cm."],
           accentHex = "#0F766E",
         )
       )
@@ -971,16 +1108,18 @@ object PilingMath {
     for (c in 1..colsCount) {
       val d = cells[PointCoord(line, c)]?.dist ?: continue
       if (!d.auto || filledGapsCount == 0) {
-        val dirAr = siteDirections.dirLabelAr(d.dir)
+        val directionLabel = siteDirections.dirLabel(d.dir, language)
         val arrow = siteDirections.northSouthArrow(d.dir)
-        val unitAr = if (d.unit == "m") "م" else "سم"
+        val unit = unitLabel(d.unit == "m", language)
         val amt = d.v.trim().ifEmpty { "—" }
         distTasks.add(
           LineInstructionItem(
             priorityOrder = distTasks.size + 1,
             badge = "P$c",
-            title = if (d.auto) "تحريك تلقائي مسجل" else "تحريك يدوي مسجل",
-            detail = "تحريك $amt $unitAr $dirAr $arrow",
+            title = strings.format("Move %1\$s %2\$s %3\$s %4\$s", amt, unit, directionLabel, arrow),
+            detail =
+              if (d.auto) strings["Automatically calculated movement from the recorded distances"]
+              else strings["Movement recorded manually on the pile"],
             accentHex = NoteType.DIST.colorHex,
           )
         )
@@ -991,8 +1130,8 @@ object PilingMath {
         LineInstructionGroup(
           priority = nextPriority++,
           id = "distances",
-          title = "مهام المسافات وتحريك البايلات",
-          subtitle = "${distTasks.size} بند",
+          title = strings["Distance and pile movement tasks"],
+          subtitle = strings.format("%1\$d items", distTasks.size),
           accentHex = NoteType.DIST.colorHex,
           items = distTasks,
         )
@@ -1012,19 +1151,29 @@ object PilingMath {
           LineInstructionItem(
             priorityOrder = 1,
             badge = "P$midCol★",
-            title = "ميل السنتر مطابق ($fixedArrow${String.format(Locale.US, "%.2f", fixedVal)}°)",
-            detail = "القراءة الفعلية =${actualSlope.v}° متطابقة ولا تحتاج تعديل.",
+            title = strings.format(
+              "Center slope matches (Fixed %1\$s)",
+              "$fixedArrow${String.format(Locale.US, "%.2f", fixedVal)}°",
+            ),
+            detail = strings.format(
+              "The actual reading =%1\$s° matches and needs no adjustment.",
+              actualSlope.v,
+            ),
             accentHex = "#0B7A3B",
           )
         } else {
           val adviceDetail =
-            buildLineAdvice(line, vals, limits, actualSlope, fixedSlopeRow, siteDirections, centerCol = midCol)
-            .substringAfter("\n\n", "")
-            .ifBlank { "فرق الميل ${String.format(Locale.US, "%.2f", diff)}°" }
+            buildLineAdvice(line, vals, limits, actualSlope, fixedSlopeRow, siteDirections, centerCol = midCol, language = language)
+              .substringAfter("\n\n", "")
+              .ifBlank { strings.format("Slope difference %1\$s°", String.format(Locale.US, "%.2f", diff)) }
           LineInstructionItem(
             priorityOrder = 1,
             badge = "P$midCol★",
-            title = "ضبط ميل السنتر (ثابت $fixedArrow${String.format(Locale.US, "%.2f", fixedVal)}° / فعلي ${actualSlope.v}°)",
+            title = strings.format(
+              "Adjust center slope (Fixed %1\$s / Actual %2\$s°)",
+              "$fixedArrow${String.format(Locale.US, "%.2f", fixedVal)}°",
+              actualSlope.v,
+            ),
             detail = adviceDetail,
             accentHex = "#0E8F8A",
           )
@@ -1033,7 +1182,7 @@ object PilingMath {
         LineInstructionGroup(
           priority = nextPriority++,
           id = "center_slope",
-          title = "مهام ميل السنتر",
+          title = strings["Center slope tasks"],
           subtitle = "P$midCol",
           accentHex = "#0E8F8A",
           items = listOf(slopeItem),
@@ -1057,12 +1206,16 @@ object PilingMath {
       for (col in 1..colsCount) {
         val n = cells[PointCoord(line, col)] ?: continue
         if (!n.hasType(type)) continue
-        val detail = formatArabicDetail(type, n, siteDirections).ifBlank { "مفعل بدون تفاصيل إضافية" }
+        val detail =
+          formatArabicDetail(type, n, siteDirections, language).ifBlank {
+            if (type == NoteType.SIGN) strings["Awaiting supervisor signature"]
+            else strings["Active without additional details"]
+          }
         typeItems.add(
           LineInstructionItem(
             priorityOrder = typeItems.size + 1,
             badge = if (midCol > 0 && col == midCol) "P$col★" else "P$col",
-            title = type.displayName(noteTypeTitles),
+            title = instructionTitleAr(type, n, language),
             detail = detail,
             accentHex = type.colorHex,
           )
@@ -1073,8 +1226,8 @@ object PilingMath {
           LineInstructionGroup(
             priority = nextPriority++,
             id = "type_${type.key}",
-            title = type.displayName(noteTypeTitles),
-            subtitle = "${typeItems.size} بايل",
+            title = strings.format("Instructions %1\$s", type.displayName(noteTypeTitles, language)),
+            subtitle = strings.format("%1\$d piles", typeItems.size),
             accentHex = type.colorHex,
             items = typeItems,
           )
@@ -1095,7 +1248,9 @@ object PilingMath {
       for (col in 1..colsCount) {
         val n = cells[PointCoord(line, col)] ?: continue
         if (!n.hasCustomType(cid)) continue
-        val det = n.customNotes[cid].orEmpty().trim().ifBlank { "مسجل بدون ملاحظة إضافية" }
+        val det =
+          n.customNotes[cid].orEmpty().trim()
+            .ifBlank { strings["Recorded without an additional note"] }
         cItems.add(
           LineInstructionItem(
             priorityOrder = cItems.size + 1,
@@ -1112,7 +1267,7 @@ object PilingMath {
             priority = nextPriority++,
             id = "custom_$cid",
             title = ct.name,
-            subtitle = "${cItems.size} بايل",
+            subtitle = strings.format("%1\$d piles", cItems.size),
             accentHex = ct.colorHex,
             items = cItems,
           )
@@ -1129,11 +1284,13 @@ object PilingMath {
     line: Int,
     linePrefix: String = PilingConstants.DEFAULT_LINE_PREFIX,
     groups: List<LineInstructionGroup>,
+    language: String = "ar",
   ): String {
-    if (groups.isEmpty()) return "لا توجد تعليمات أو مهام مسجلة لهذا الخط."
+    val strings = texts(language)
+    if (groups.isEmpty()) return strings["No instructions or tasks are recorded for this line."]
     val prefix = normalizeLinePrefix(linePrefix)
-    val extTag = PilingConstants.lineLabelSuffix(line)
-    val out = mutableListOf("*تعليمات ${prefix}$line*$extTag · $block - R$row")
+    val extTag = PilingConstants.lineLabelSuffix(line, language)
+    val out = mutableListOf("*${strings.format("Instructions for %1\$s", "$prefix$line")}*$extTag · $block - R$row")
     groups.forEach { g ->
       out.add("")
       out.add("${g.priority}. *${g.title}* (${g.subtitle})")
@@ -1147,7 +1304,12 @@ object PilingMath {
   fun computeBlockDashboardMetrics(
     cellsByRow: Map<Int, Map<PointCoord, PileNotes>>,
     centerByRow: Map<Int, Int> = emptyMap(),
+    visibleExteriorLines: Set<Int> = PilingConstants.ALL_EXTERIOR_LINES,
   ): BlockDashboardMetrics {
+    val visibleLines =
+      (1..PilingConstants.LINES).filter { line ->
+        !PilingConstants.isExteriorLine(line) || line in visibleExteriorLines
+      }
     var readyLinesCount = 0
     var readyMainRowsCount = 0
     val readyLinesByRow = IntArray(PilingConstants.ROWS + 1)
@@ -1168,9 +1330,15 @@ object PilingMath {
       var rowHandoverPiles = 0
       var rowIncompletePiles = 0
       var rowRecordedDistances = 0
+      var rowExteriorHandover = 0
+      var rowExteriorIncomplete = 0
+      val rowCountsByType = mutableMapOf<NoteType, Int>()
+      val rowCustomCounts = mutableMapOf<String, Int>()
+      val rowExteriorCountsByType = mutableMapOf<NoteType, Int>()
+      val rowExteriorCustomCounts = mutableMapOf<String, Int>()
 
       val bracketLines =
-        (1..PilingConstants.LINES).filterTo(HashSet()) { line ->
+        visibleLines.filterTo(HashSet()) { line ->
           hasCenterBracketDistances(
             line,
             cells,
@@ -1179,36 +1347,49 @@ object PilingMath {
         }
 
       // Accumulate note counts across all present cells in this row
-      for ((_, notes) in cells) {
+      for ((coord, notes) in cells) {
+        if (coord.line !in visibleLines) continue
+        val onExteriorLine = PilingConstants.isExteriorLine(coord.line)
         if (notes.lineDist?.v?.isNotBlank() == true) {
           rowRecordedDistances++
         }
         if (notes.hasAnyComment()) {
           rowCommentedPiles++
-          if (notes.handover != null) {
+          if (isExplicitHandoverPile(notes)) {
             handoverPilesCount++
             rowHandoverPiles++
+            if (onExteriorLine) rowExteriorHandover++
           } else {
             incompletePilesCount++
             rowIncompletePiles++
+            if (onExteriorLine) rowExteriorIncomplete++
           }
           for (t in NoteType.entries) {
             if (notes.hasType(t)) {
               byType[t] = (byType[t] ?: 0) + 1
+              rowCountsByType[t] = (rowCountsByType[t] ?: 0) + 1
+              if (onExteriorLine) {
+                rowExteriorCountsByType[t] = (rowExteriorCountsByType[t] ?: 0) + 1
+              }
             }
           }
           if (notes.customNotes.isNotEmpty()) {
             for (cid in notes.customNotes.keys) {
               byCustom[cid] = (byCustom[cid] ?: 0) + 1
+              rowCustomCounts[cid] = (rowCustomCounts[cid] ?: 0) + 1
+              if (onExteriorLine) {
+                rowExteriorCustomCounts[cid] = (rowExteriorCustomCounts[cid] ?: 0) + 1
+              }
             }
           }
         }
       }
 
-      // Check each line 1..54 & include implicit handover piles where before+after Center distances exist
-      for (line in 1..PilingConstants.LINES) {
+      // Check visible lines & include implicit handover piles where before+after Center distances exist
+      for (line in visibleLines) {
         val lineCols = PilingConstants.colsForLine(line)
         val hasBracket = line in bracketLines
+        val onExteriorLine = PilingConstants.isExteriorLine(line)
         var lineStarted = false
         var allHandover = true
         var allDistances = true
@@ -1217,7 +1398,7 @@ object PilingMath {
           if (notes != null && !notes.isCompletelyEmpty()) {
             lineStarted = true
           }
-          val isExplicitHandover = notes?.handover != null
+          val isExplicitHandover = isExplicitHandoverPile(notes)
           val isImplicitHandover =
             !isExplicitHandover &&
               isImplicitHandoverPile(
@@ -1231,6 +1412,12 @@ object PilingMath {
             handoverPilesCount++
             rowHandoverPiles++
             byType[NoteType.HANDOVER] = (byType[NoteType.HANDOVER] ?: 0) + 1
+            rowCountsByType[NoteType.HANDOVER] = (rowCountsByType[NoteType.HANDOVER] ?: 0) + 1
+            if (onExteriorLine) {
+              rowExteriorHandover++
+              rowExteriorCountsByType[NoteType.HANDOVER] =
+                (rowExteriorCountsByType[NoteType.HANDOVER] ?: 0) + 1
+            }
           }
           if (!isExplicitHandover && !isImplicitHandover) {
             allHandover = false
@@ -1249,19 +1436,19 @@ object PilingMath {
           rowReadyLines++
           readyLinesCount++
           readyLinesPilesCount += lineCols
-          if (PilingConstants.isExteriorLine(line)) {
+          if (onExteriorLine) {
             rowExteriorReady++
           }
         }
       }
       readyLinesByRow[r] = rowReadyLines
-      if (rowReadyLines == PilingConstants.LINES) {
+      if (rowReadyLines == visibleLines.size) {
         readyMainRowsCount++
       }
       rowSummaries.add(
         RowMetricsSummary(
           row = r,
-          totalLines = PilingConstants.LINES,
+          totalLines = visibleLines.size,
           readyLinesCount = rowReadyLines,
           startedLinesCount = rowStartedLines,
           exteriorReadyCount = rowExteriorReady,
@@ -1269,6 +1456,12 @@ object PilingMath {
           handoverPilesCount = rowHandoverPiles,
           incompletePilesCount = rowIncompletePiles,
           recordedDistancesCount = rowRecordedDistances,
+          exteriorHandoverPilesCount = rowExteriorHandover,
+          exteriorIncompletePilesCount = rowExteriorIncomplete,
+          countsByType = rowCountsByType,
+          customCounts = rowCustomCounts,
+          exteriorCountsByType = rowExteriorCountsByType,
+          exteriorCustomCounts = rowExteriorCustomCounts,
         )
       )
     }
@@ -1318,6 +1511,12 @@ data class RowMetricsSummary(
   val handoverPilesCount: Int = 0,
   val incompletePilesCount: Int = 0,
   val recordedDistancesCount: Int = 0,
+  val exteriorHandoverPilesCount: Int = 0,
+  val exteriorIncompletePilesCount: Int = 0,
+  val countsByType: Map<NoteType, Int> = emptyMap(),
+  val customCounts: Map<String, Int> = emptyMap(),
+  val exteriorCountsByType: Map<NoteType, Int> = emptyMap(),
+  val exteriorCustomCounts: Map<String, Int> = emptyMap(),
 )
 
 @Immutable

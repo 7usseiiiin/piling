@@ -10,6 +10,8 @@ import com.example.ui.theme.AlignmentBlue
 import com.example.ui.theme.LevelTeal
 import com.example.ui.theme.ReadyBlue
 import com.example.ui.theme.SignViolet
+import com.example.ui.theme.localizedAppearanceText
+import com.example.ui.theme.stringsFor
 
 object PilingConstants {
   const val LINES = 54
@@ -22,9 +24,11 @@ object PilingConstants {
   const val ROWS = 3
   const val BLOCKS = 143
   const val DEFAULT_LINE_PREFIX = "C"
+  const val EXTERIOR_PILES_PER_ROW = EXTERIOR_LINES_MAX * EXTERIOR_COLS
   const val TOTAL_PILES_PER_ROW =
-    EXTERIOR_LINES_MAX * EXTERIOR_COLS + (LINES - EXTERIOR_LINES_MAX) * COLS
+    EXTERIOR_PILES_PER_ROW + (LINES - EXTERIOR_LINES_MAX) * COLS
   const val TOTAL_PILES_PER_BLOCK = ROWS * TOTAL_PILES_PER_ROW
+  val ALL_EXTERIOR_LINES: Set<Int> = (1..EXTERIOR_LINES_MAX).toSet()
 
   fun isExteriorLine(line: Int): Boolean = line in 1..EXTERIOR_LINES_MAX
 
@@ -41,7 +45,15 @@ object PilingConstants {
   fun isCenterPile(line: Int, col: Int, row: Int, overrides: Map<Int, Int>): Boolean =
     centerColFor(line, row, overrides) == col
 
+  /** Legacy English suffix retained for existing callers. */
   fun lineLabelSuffix(line: Int): String = if (isExteriorLine(line)) " (Exterior)" else ""
+
+  fun lineLabelSuffix(line: Int, language: String?): String =
+    if (!isExteriorLine(line)) "" else when (language) {
+      "en" -> " (Exterior)"
+      "ar" -> " (خارجي)"
+      else -> " (Exterior)"
+    }
 }
 
 enum class NoteType(
@@ -72,8 +84,29 @@ enum class NoteType(
   READY("ready", "جاهز للخرسانة", "Ready for Concrete", "✓", "خرسانة", ReadyBlue, "#475569", "ملاحظة (اختياري)"),
   HANDOVER("handover", "جاهز للتسليم", "Ready for Handover", "✓", "تسليم", HandoverGreen, "#0B7A3B", "ملاحظة (اختياري)");
 
-  fun displayName(customTitles: Map<String, String> = emptyMap()): String =
-    customTitles[key]?.trim()?.takeIf { it.isNotEmpty() } ?: arabicName
+  fun displayName(customTitles: Map<String, String> = emptyMap(), language: String = "ar"): String =
+    customTitles[key]?.trim()?.takeIf { it.isNotEmpty() && it != arabicName && it != englishName }
+      ?: if (language == "en") englishName else arabicName
+
+  fun placeholder(language: String = "ar"): String =
+    when (this) {
+      LEVEL -> stringsFor(language)["Value (cm)"]
+      ALIGNMENT -> stringsFor(language)["Move amount (cm - optional)"]
+      DIST -> stringsFor(language)["Distance (m)"]
+      else -> stringsFor(language)["Note (optional)"]
+    }
+
+  fun matrixSymbol(language: String = "ar"): String =
+    if (language != "en") matrixSymbol else when (this) {
+      AUGER -> "Auger"
+      DTH -> "DTH"
+      SIGN -> "Signature"
+      LEVEL -> "L"
+      ALIGNMENT -> "Al"
+      DIST -> "D"
+      READY -> "Concrete"
+      HANDOVER -> "Handover"
+    }
 
   companion object {
     /** Types offered in pickers — handover is derived automatically, never entered manually. */
@@ -91,7 +124,10 @@ data class CustomCommentType(
   val symbol: String = "★",
   val colorHex: String = "#0891B2",
   val placeholder: String = "ملاحظة (اختياري)",
-)
+) {
+  fun placeholder(language: String = "ar"): String =
+    localizedAppearanceText(placeholder, "ملاحظة (اختياري)", "Note (optional)", stringsFor(language))
+}
 
 @Immutable
 data class AugerNote(
@@ -147,6 +183,9 @@ data class SiteDirections(
 
   fun pileEndLabelAr(): String = dirLabelAr(pileEndDir)
 
+  fun dirLabel(code: String, language: String = "ar"): String =
+    if (language == "en") dirLabelEn(code) else dirLabelAr(code)
+
   fun dirLabelAr(code: String): String =
     when (code) {
       "N" -> "شمال"
@@ -192,10 +231,21 @@ data class SiteDirections(
     get() = normalizedLine1Dir == "W" && normalizedPile1Dir == "N"
 
   fun compactSummaryAr(linePrefix: String = PilingConstants.DEFAULT_LINE_PREFIX): String =
-    "${linePrefix}1 ${line1LabelAr()} · P1 ${pile1LabelAr()}"
+    compactSummary(linePrefix, "ar")
 
   fun fullSummaryAr(linePrefix: String = PilingConstants.DEFAULT_LINE_PREFIX): String =
-    "${linePrefix}1 ${line1LabelAr()} / ${linePrefix}${PilingConstants.LINES} ${lineEndLabelAr()} · P1 ${pile1LabelAr()} / P11–12 ${pileEndLabelAr()}"
+    fullSummary(linePrefix, "ar")
+
+  fun compactSummary(
+    linePrefix: String = PilingConstants.DEFAULT_LINE_PREFIX,
+    language: String = "ar",
+  ): String = "${linePrefix}1 ${dirLabel(normalizedLine1Dir, language)} · P1 ${dirLabel(normalizedPile1Dir, language)}"
+
+  fun fullSummary(
+    linePrefix: String = PilingConstants.DEFAULT_LINE_PREFIX,
+    language: String = "ar",
+  ): String =
+    "${linePrefix}1 ${dirLabel(normalizedLine1Dir, language)} / ${linePrefix}${PilingConstants.LINES} ${dirLabel(lineEndDir, language)} · P1 ${dirLabel(normalizedPile1Dir, language)} / P11–12 ${dirLabel(pileEndDir, language)}"
 }
 
 @Immutable
@@ -281,7 +331,7 @@ data class PileNotes(
     }
 
   fun withCustomType(id: String, value: String = ""): PileNotes =
-    copy(customNotes = customNotes + (id to (customNotes[id] ?: value)))
+    copy(customNotes = customNotes + (id to value))
 
   fun withoutCustomType(id: String): PileNotes =
     if (customNotes.containsKey(id)) copy(customNotes = customNotes - id) else this
@@ -314,11 +364,26 @@ enum class DistStatus {
   HIGH,
 }
 
-enum class ReportMode(val key: String, val label: String) {
+enum class ReportMode(val key: String, private val legacyLabel: String) {
   LIST("list", "قائمة نصية"),
   MATRIX("matrix", "كشف الخطوط"),
   DISTANCES("dist", "المسافات"),
   CIRCLES("circles", "كشف الدوائر"),
+  SUMMARY("summary", "ملخص تنفيذي"),
+  ISSUES("issues", "عدم المطابقة");
+
+  /** Legacy Arabic property retained until UI callers pass their active language. */
+  val label: String get() = legacyLabel
+
+  fun label(language: String = "ar"): String =
+    stringsFor(language)[when (this) {
+      LIST -> "Text list"
+      MATRIX -> "Line matrix"
+      DISTANCES -> "Distances"
+      CIRCLES -> "Circle sheet"
+      SUMMARY -> "Executive summary"
+      ISSUES -> "Non-conformance"
+    }]
 }
 
 @Immutable
@@ -339,7 +404,30 @@ data class ReportAppearanceConfig(
   val reportHeaderBgHex: String = "#10222B",
   val reportAccentHex: String = "#0F766E",
   val slopeHeaderHex: String = "#1E293B",
-)
+) {
+  private fun resolved(raw: String, legacyArabic: String, englishDefault: String, language: String): String =
+    localizedAppearanceText(raw, legacyArabic, englishDefault, stringsFor(language))
+
+  fun dashboardTitle(language: String = "ar"): String =
+    resolved(dashboardTitle, "لوحة التحكم", "Dashboard", language)
+
+  fun rowScreenTitle(language: String = "ar"): String =
+    resolved(rowScreenTitle, "شبكة الحفر", "Drilling grid", language)
+
+  fun fixedSlopeLabel(language: String = "ar"): String =
+    resolved(fixedSlopeLabel, "ثابت", "Fixed", language)
+
+  fun actualSlopeLabel(language: String = "ar"): String =
+    resolved(actualSlopeLabel, "فعلي", "Actual", language)
+
+  fun resolvedDashboardTitle(language: String = "ar"): String = dashboardTitle(language)
+
+  fun resolvedRowScreenTitle(language: String = "ar"): String = rowScreenTitle(language)
+
+  fun resolvedFixedSlopeLabel(language: String = "ar"): String = fixedSlopeLabel(language)
+
+  fun resolvedActualSlopeLabel(language: String = "ar"): String = actualSlopeLabel(language)
+}
 
 @Immutable
 data class AppSettings(
@@ -349,7 +437,7 @@ data class AppSettings(
   val themeMode: String = "system", // "system" | "light" | "dark"
   val distanceLimits: Map<Int, DistanceLimit> = emptyMap(),
   val exteriorDistanceLimits: Map<Int, DistanceLimit> = emptyMap(),
-  val autoPhoneStorage: Boolean = true,
+  val autoPhoneStorage: Boolean = false,
   val storageTreeUri: String = "",
   val storagePromptDismissed: Boolean = false,
   val lastAutoSaveAt: Long = 0L,
@@ -368,7 +456,15 @@ data class AppSettings(
   val autoMoveComments: Boolean = true,
   val autoAdjustOnSave: Boolean = true,
   val slopeArrowFlip: Boolean = false,
+  val visibleRows: Set<Int> = setOf(1, 2, 3),
+  val visibleExteriorLines: Set<Int> = PilingConstants.ALL_EXTERIOR_LINES,
+  val tJointLines: Set<Int> = emptySet(),
 ) {
+  fun isLineVisible(line: Int): Boolean =
+    !PilingConstants.isExteriorLine(line) || line in visibleExteriorLines
+
+  fun isTJointLine(line: Int): Boolean = line in tJointLines
+
   fun limitsForLine(line: Int): Map<Int, DistanceLimit> =
     if (PilingConstants.isExteriorLine(line)) exteriorDistanceLimits else distanceLimits
 

@@ -4,6 +4,7 @@ import com.example.data.local.ImportedSlopeEntity
 import com.example.data.local.PilingSerializer
 import com.example.domain.model.PilingConstants
 import com.example.domain.model.PilingMath
+import com.example.ui.theme.stringsFor
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
@@ -406,12 +407,13 @@ object SlopeSpreadsheetCodec {
   }
 
   /** Builds a minimal valid .xlsx Excel template matching Block, Row, Line, Slope, Direction. */
-  fun createTemplateXlsxBytes(): ByteArray {
+  fun createTemplateXlsxBytes(language: String = "ar"): ByteArray {
+    val strings = stringsFor(language)
     val sampleValues = listOf(88.5221, 88.6445, 88.7183, 88.7740, 88.8976)
     val sheetRows = StringBuilder()
     // Header row
     sheetRows.append("<row r=\"1\">")
-    listOf("Block", "Row", "Line", "Slope", "Direction").forEachIndexed { idx, h ->
+    listOf("Block", "Row", "Line", "Slope", "Direction").map { strings[it] }.forEachIndexed { idx, h ->
       val colChar = ('A'.code + idx).toChar()
       sheetRows.append("<c r=\"${colChar}1\" t=\"inlineStr\"><is><t>$h</t></is></c>")
     }
@@ -450,10 +452,11 @@ object SlopeSpreadsheetCodec {
 <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
 </Relationships>"""
 
+    val sheetName = strings["Slope"]
     val workbookXml =
       """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
-<sheets><sheet name="Slope" sheetId="1" r:id="rId1"/></sheets>
+<sheets><sheet name="$sheetName" sheetId="1" r:id="rId1"/></sheets>
 </workbook>"""
 
     val workbookRelsXml =

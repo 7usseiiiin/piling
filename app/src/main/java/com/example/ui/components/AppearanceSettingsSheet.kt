@@ -50,57 +50,82 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.domain.model.PilingMath
 import com.example.domain.model.ReportAppearanceConfig
+import com.example.ui.theme.AppStrings
+import com.example.ui.theme.LocalAppStrings
 import com.example.ui.theme.LocalPilingColors
+
+internal fun localizedAppearanceLabel(
+  value: String,
+  arabicDefault: String,
+  englishDefault: String,
+  strings: AppStrings,
+): String {
+  val trimmed = value.trim()
+  return if (trimmed.isEmpty() || trimmed == arabicDefault || trimmed == englishDefault) {
+    strings[englishDefault]
+  } else {
+    value
+  }
+}
+
+private fun appearanceFieldValue(
+  value: String,
+  arabicDefault: String,
+  englishDefault: String,
+): String {
+  val trimmed = value.trim()
+  return if (trimmed.isEmpty() || trimmed == arabicDefault || trimmed == englishDefault) "" else value
+}
 
 private data class ColorOption(val hex: String, val label: String)
 
 private val P6_PALETTE =
   listOf(
-    ColorOption("#0284C7", "سماوي"),
-    ColorOption("#0F766E", "تركواز"),
-    ColorOption("#4338CA", "نيلي"),
-    ColorOption("#14B8A6", "فيروزي"),
-    ColorOption("#0B7A3B", "زمردي"),
-    ColorOption("#7C4DFF", "بنفسجي"),
-    ColorOption("#D6336C", "وردي"),
-    ColorOption("#E0560B", "برتقالي"),
-    ColorOption("#10222B", "كحلي"),
+    ColorOption("#0284C7", "Sky blue"),
+    ColorOption("#0F766E", "Teal"),
+    ColorOption("#4338CA", "Indigo"),
+    ColorOption("#14B8A6", "Turquoise"),
+    ColorOption("#0B7A3B", "Emerald"),
+    ColorOption("#7C4DFF", "Violet"),
+    ColorOption("#D6336C", "Pink"),
+    ColorOption("#E0560B", "Orange"),
+    ColorOption("#10222B", "Navy"),
   )
 
 private val REPORT_DARK_PALETTE =
   listOf(
-    ColorOption("#10222B", "كحلي داكن"),
-    ColorOption("#1E293B", "رمادي فولاذي"),
-    ColorOption("#0F172A", "ليلي"),
-    ColorOption("#1E3A8A", "أزرق ملكي"),
-    ColorOption("#134E4A", "زمردي داكن"),
-    ColorOption("#3B0764", "أرجواني داكن"),
-    ColorOption("#7C2D12", "بني هندسي"),
-    ColorOption("#334155", "أردوازي"),
+    ColorOption("#10222B", "Dark navy"),
+    ColorOption("#1E293B", "Steel gray"),
+    ColorOption("#0F172A", "Midnight"),
+    ColorOption("#1E3A8A", "Royal blue"),
+    ColorOption("#134E4A", "Dark emerald"),
+    ColorOption("#3B0764", "Dark purple"),
+    ColorOption("#7C2D12", "Engineering brown"),
+    ColorOption("#334155", "Slate"),
   )
 
 private val ACCENT_PALETTE =
   listOf(
-    ColorOption("#0F766E", "تركواز"),
-    ColorOption("#0284C7", "سماوي"),
-    ColorOption("#1F9D55", "أخضر"),
-    ColorOption("#E0560B", "برتقالي"),
-    ColorOption("#7C4DFF", "بنفسجي"),
-    ColorOption("#D6336C", "قرمزي"),
-    ColorOption("#14B8A6", "فيروزي"),
-    ColorOption("#10222B", "كحلي"),
+    ColorOption("#0F766E", "Teal"),
+    ColorOption("#0284C7", "Sky blue"),
+    ColorOption("#1F9D55", "Green"),
+    ColorOption("#E0560B", "Orange"),
+    ColorOption("#7C4DFF", "Violet"),
+    ColorOption("#D6336C", "Crimson"),
+    ColorOption("#14B8A6", "Turquoise"),
+    ColorOption("#10222B", "Navy"),
   )
 
 private val TEXT_PALETTE =
   listOf(
-    ColorOption("#10222B", "أسود كحلي"),
-    ColorOption("#0F172A", "أسود فحمي"),
-    ColorOption("#1E293B", "رمادي داكن"),
-    ColorOption("#1E3A8A", "أزرق داكن"),
-    ColorOption("#065F46", "أخضر داكن"),
-    ColorOption("#7C2D12", "بني داكن"),
-    ColorOption("#4C1D95", "بنفسجي داكن"),
-    ColorOption("#881337", "عنابي"),
+    ColorOption("#10222B", "Navy black"),
+    ColorOption("#0F172A", "Charcoal black"),
+    ColorOption("#1E293B", "Dark gray"),
+    ColorOption("#1E3A8A", "Dark blue"),
+    ColorOption("#065F46", "Dark green"),
+    ColorOption("#7C2D12", "Dark brown"),
+    ColorOption("#4C1D95", "Dark violet"),
+    ColorOption("#881337", "Burgundy"),
   )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -112,6 +137,7 @@ fun AppearanceSettingsSheet(
 ) {
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
   val ext = LocalPilingColors.current
+  val strings = LocalAppStrings.current
 
   var reportTitle by remember(current) { mutableStateOf(current.reportTitle) }
   var dashboardTitle by remember(current) { mutableStateOf(current.dashboardTitle) }
@@ -140,22 +166,12 @@ fun AppearanceSettingsSheet(
           .padding(bottom = 18.dp)
           .testTag("appearance_settings_sheet")
     ) {
-      Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
-      ) {
-        Icon(
-          imageVector = Icons.Default.Palette,
-          contentDescription = null,
-          tint = PilingMath.parseComposeColor(p6ColorHex, Color(0xFF0284C7)),
-        )
-        Text(
-          text = "تخصيص الألوان والعناوين",
-          style = MaterialTheme.typography.titleLarge,
-          fontWeight = FontWeight.ExtraBold,
-        )
-      }
+      SheetHeader(
+        icon = Icons.Default.Palette,
+        title = strings["Customize colors and titles"],
+        subtitle = strings["Edit screen and report titles, P6 color, and header colors."],
+        accent = PilingMath.parseComposeColor(p6ColorHex, Color(0xFF0284C7)),
+      )
 
       // Live Mini Preview Card
       val previewTitleColor = PilingMath.parseComposeColor(titleColorHex, Color(0xFF10222B))
@@ -191,7 +207,12 @@ fun AppearanceSettingsSheet(
               )
             }
             Text(
-              text = reportTitle.ifBlank { "Mechanical pilling self 4" },
+              text = localizedAppearanceLabel(
+                reportTitle,
+                "Mechanical pilling self 4",
+                "Mechanical pilling self 4",
+                strings,
+              ),
               style = MaterialTheme.typography.titleSmall,
               color = previewTitleColor,
               fontWeight = FontWeight.ExtraBold,
@@ -224,7 +245,7 @@ fun AppearanceSettingsSheet(
                   .padding(horizontal = 6.dp, vertical = 2.dp)
             ) {
               Text(
-                text = fixedSlopeLabel.ifBlank { "ثابت" },
+                text = localizedAppearanceLabel(fixedSlopeLabel, "ثابت", "Fixed", strings),
                 style = MaterialTheme.typography.labelSmall,
                 color = contrastComposeText(previewSlopeHdr),
               )
@@ -250,7 +271,7 @@ fun AppearanceSettingsSheet(
                   .padding(horizontal = 6.dp, vertical = 2.dp)
             ) {
               Text(
-                text = actualSlopeLabel.ifBlank { "فعلي" },
+                text = localizedAppearanceLabel(actualSlopeLabel, "فعلي", "Actual", strings),
                 style = MaterialTheme.typography.labelSmall,
                 color = Color.White,
               )
@@ -258,7 +279,10 @@ fun AppearanceSettingsSheet(
           }
           Spacer(Modifier.height(6.dp))
           Text(
-            text = "معاينة لون الخط والنصوص في التقرير · ${dashboardTitle.ifBlank { "لوحة التحكم" }}",
+            text = strings.format(
+              "Report line and text color preview · %1\$s",
+              localizedAppearanceLabel(dashboardTitle, "لوحة التحكم", "Dashboard", strings),
+            ),
             style = MaterialTheme.typography.bodySmall,
             color = previewTextColor,
             maxLines = 1,
@@ -269,15 +293,18 @@ fun AppearanceSettingsSheet(
 
       // Section 1: Editable Titles
       Text(
-        text = "تعديل العناوين",
+        text = strings["Edit titles"],
         style = MaterialTheme.typography.titleSmall,
         fontWeight = FontWeight.ExtraBold,
         modifier = Modifier.padding(bottom = 8.dp),
       )
       OutlinedTextField(
-        value = reportTitle,
+        value = appearanceFieldValue(reportTitle, "Mechanical pilling self 4", "Mechanical pilling self 4"),
         onValueChange = { if (it.length <= 45) reportTitle = it },
-        label = { Text("عنوان التقرير الرئيسي") },
+        label = { Text(strings["Main report title"]) },
+        placeholder = {
+          Text(localizedAppearanceLabel(reportTitle, "Mechanical pilling self 4", "Mechanical pilling self 4", strings))
+        },
         singleLine = true,
         modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp).testTag("appearance_report_title_input"),
       )
@@ -286,16 +313,18 @@ fun AppearanceSettingsSheet(
         modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
       ) {
         OutlinedTextField(
-          value = dashboardTitle,
+          value = appearanceFieldValue(dashboardTitle, "لوحة التحكم", "Dashboard"),
           onValueChange = { if (it.length <= 28) dashboardTitle = it },
-          label = { Text("عنوان لوحة التحكم") },
+          label = { Text(strings["Dashboard title"]) },
+          placeholder = { Text(localizedAppearanceLabel(dashboardTitle, "لوحة التحكم", "Dashboard", strings)) },
           singleLine = true,
           modifier = Modifier.weight(1f).testTag("appearance_dashboard_title_input"),
         )
         OutlinedTextField(
-          value = rowScreenTitle,
+          value = appearanceFieldValue(rowScreenTitle, "شبكة الحفر", "Drilling grid"),
           onValueChange = { if (it.length <= 28) rowScreenTitle = it },
-          label = { Text("عنوان شاشة الصفوف") },
+          label = { Text(strings["Rows screen title"]) },
+          placeholder = { Text(localizedAppearanceLabel(rowScreenTitle, "شبكة الحفر", "Drilling grid", strings)) },
           singleLine = true,
           modifier = Modifier.weight(1f).testTag("appearance_row_title_input"),
         )
@@ -305,16 +334,18 @@ fun AppearanceSettingsSheet(
         modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
       ) {
         OutlinedTextField(
-          value = fixedSlopeLabel,
+          value = appearanceFieldValue(fixedSlopeLabel, "ثابت", "Fixed"),
           onValueChange = { if (it.length <= 12) fixedSlopeLabel = it },
-          label = { Text("عنوان الميل الثابت") },
+          label = { Text(strings["Fixed slope label"]) },
+          placeholder = { Text(localizedAppearanceLabel(fixedSlopeLabel, "ثابت", "Fixed", strings)) },
           singleLine = true,
           modifier = Modifier.weight(1f).testTag("appearance_fixed_slope_label_input"),
         )
         OutlinedTextField(
-          value = actualSlopeLabel,
+          value = appearanceFieldValue(actualSlopeLabel, "فعلي", "Actual"),
           onValueChange = { if (it.length <= 12) actualSlopeLabel = it },
-          label = { Text("عنوان الميل الفعلي") },
+          label = { Text(strings["Actual slope label"]) },
+          placeholder = { Text(localizedAppearanceLabel(actualSlopeLabel, "فعلي", "Actual", strings)) },
           singleLine = true,
           modifier = Modifier.weight(1f).testTag("appearance_actual_slope_label_input"),
         )
@@ -324,49 +355,49 @@ fun AppearanceSettingsSheet(
 
       // Section 2: Colors
       Text(
-        text = "ألوان P6 والتقارير والخط والعناوين",
+        text = strings["P6, report, line, and title colors"],
         style = MaterialTheme.typography.titleSmall,
         fontWeight = FontWeight.ExtraBold,
         modifier = Modifier.padding(top = 4.dp, bottom = 10.dp),
       )
 
       ColorPaletteRow(
-        title = "لون السنتر (P6 / P7 Exterior) في التقارير والشبكة",
+        title = strings["Center color (P6 / P7 Exterior) in reports and grid"],
         selectedHex = p6ColorHex,
         options = P6_PALETTE,
         tagPrefix = "p6",
         onSelect = { p6ColorHex = it },
       )
       ColorPaletteRow(
-        title = "لون ترويسة الجدول والأعمدة",
+        title = strings["Table and column header color"],
         selectedHex = reportHeaderBgHex,
         options = REPORT_DARK_PALETTE,
         tagPrefix = "header_bg",
         onSelect = { reportHeaderBgHex = it },
       )
       ColorPaletteRow(
-        title = "لون الشريط الفاصل للتقارير",
+        title = strings["Report divider color"],
         selectedHex = reportAccentHex,
         options = ACCENT_PALETTE,
         tagPrefix = "accent",
         onSelect = { reportAccentHex = it },
       )
       ColorPaletteRow(
-        title = "لون عمود الميل الثابت",
+        title = strings["Fixed slope column color"],
         selectedHex = slopeHeaderHex,
         options = REPORT_DARK_PALETTE,
         tagPrefix = "slope",
         onSelect = { slopeHeaderHex = it },
       )
       ColorPaletteRow(
-        title = "لون العناوين",
+        title = strings["Title color"],
         selectedHex = titleColorHex,
         options = TEXT_PALETTE,
         tagPrefix = "title_color",
         onSelect = { titleColorHex = it },
       )
       ColorPaletteRow(
-        title = "لون الخط والنصوص",
+        title = strings["Line and text color"],
         selectedHex = textColorHex,
         options = TEXT_PALETTE,
         tagPrefix = "text_color",
@@ -399,7 +430,7 @@ fun AppearanceSettingsSheet(
         ) {
           Icon(Icons.Default.RestartAlt, contentDescription = null)
           Spacer(Modifier.width(4.dp))
-          Text("الافتراضي")
+          Text(strings["Default"])
         }
 
         Button(
@@ -425,7 +456,7 @@ fun AppearanceSettingsSheet(
           shape = RoundedCornerShape(14.dp),
           modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("appearance_save_button"),
         ) {
-          Text("حفظ وتطبيق")
+          Text(strings["Save & apply"])
         }
       }
     }
@@ -441,6 +472,7 @@ private fun ColorPaletteRow(
   onSelect: (String) -> Unit,
 ) {
   val ext = LocalPilingColors.current
+  val strings = LocalAppStrings.current
   Column(modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
     Row(
       verticalAlignment = Alignment.CenterVertically,
@@ -453,7 +485,7 @@ private fun ColorPaletteRow(
         fontWeight = FontWeight.Bold,
       )
       Text(
-        text = options.firstOrNull { it.hex.equals(selectedHex, ignoreCase = true) }?.label ?: selectedHex,
+        text = options.firstOrNull { it.hex.equals(selectedHex, ignoreCase = true) }?.label?.let(strings::get) ?: selectedHex,
         style = MaterialTheme.typography.labelSmall,
         color = ext.mutedText,
       )
@@ -487,7 +519,7 @@ private fun ColorPaletteRow(
               if (selected) {
                 Icon(
                   imageVector = Icons.Default.Check,
-                  contentDescription = opt.label,
+                  contentDescription = strings[opt.label],
                   tint = contrastComposeText(c),
                   modifier = Modifier.size(18.dp),
                 )

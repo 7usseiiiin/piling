@@ -25,3 +25,8 @@ debug.keystore
 !*.example
 *.hprof
 *.log
+/build_apk_log*.txt
+/build_log*.txt
+/phone_data_backup_*.tar
+/.ref/
+/.vscode/

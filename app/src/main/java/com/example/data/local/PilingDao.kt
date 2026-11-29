@@ -7,11 +7,6 @@ import androidx.room.Query
 import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
 
-data class BlockCommentCount(
-  val block: String,
-  val cnt: Int,
-)
-
 @Dao
 interface PilingDao {
   @Query("SELECT * FROM pile_cells WHERE block = :block")
@@ -28,9 +23,6 @@ interface PilingDao {
 
   @Query("SELECT COUNT(DISTINCT block) FROM pile_cells")
   fun observeUsedBlocksCount(): Flow<Int>
-
-  @Query("SELECT block, COUNT(*) AS cnt FROM pile_cells WHERE hasComment = 1 GROUP BY block")
-  fun observeBlockCommentCounts(): Flow<List<BlockCommentCount>>
 
   @Insert(onConflict = OnConflictStrategy.REPLACE)
   suspend fun upsertCell(cell: PileCellEntity)
@@ -103,17 +95,6 @@ interface PilingDao {
 
   @Query("SELECT COUNT(*) FROM piling_reports")
   fun observeTotalReportsCount(): Flow<Int>
-
-  @Query(
-    """
-    SELECT COUNT(DISTINCT block) FROM (
-      SELECT block FROM piling_reports WHERE createdAt >= :startOfDayMillis
-      UNION
-      SELECT block FROM pile_cells WHERE notesJson LIKE '%"handover":%' AND updatedAt >= :startOfDayMillis
-    )
-    """
-  )
-  fun observeCompletedProjectsTodayCount(startOfDayMillis: Long): Flow<Int>
 
   @Query("SELECT * FROM piling_reports ORDER BY createdAt DESC")
   suspend fun getAllReportSnapshotsOnce(): List<ReportSnapshotEntity>

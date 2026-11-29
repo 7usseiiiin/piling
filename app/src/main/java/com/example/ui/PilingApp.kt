@@ -10,6 +10,7 @@ import android.provider.OpenableColumns
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,6 +20,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -28,20 +31,19 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.outlined.Assessment
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarDefaults
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarDuration
@@ -71,21 +73,27 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.data.local.SessionStore
 import com.example.domain.model.PileNotes
 import com.example.domain.model.PilingConstants
 import com.example.domain.model.PilingMath
 import com.example.domain.model.PointCoord
 import com.example.domain.model.ReportMode
+import com.example.domain.model.UserRole
+import com.example.domain.model.UserSession
+import com.example.ui.auth.LoginScreen
 import com.example.ui.components.AddCustomCommentDialog
 import com.example.ui.components.AppearanceSettingsSheet
 import com.example.ui.components.BrandEmblem
 import com.example.ui.components.CenterSettingsSheet
 import com.example.ui.components.CustomCommentsManagerSheet
 import com.example.ui.components.DistanceSettingsSheet
+import com.example.ui.components.ExteriorLinesSheet
 import com.example.ui.components.ReportContentSheet
 import com.example.ui.components.DashboardScreen
 import com.example.ui.components.DistanceLimitsSheet
 import com.example.ui.components.FilterSheet
+import com.example.ui.components.gridItemIndexForLine
 import com.example.ui.components.LineDistancesSheet
 import com.example.ui.components.LinePrefixPickerDialog
 import com.example.ui.components.MenuSheet
@@ -99,14 +107,17 @@ import com.example.ui.components.ReportsScreen
 import com.example.ui.components.ReportsSheet
 import com.example.ui.components.SavedFilesSheet
 import com.example.ui.components.SiteDirectionsSheet
+import com.example.ui.components.TJointLinesSheet
+import com.example.ui.components.VisibleRowsSheet
 import com.example.ui.theme.DeepSlateDark
 import com.example.ui.theme.LightBg
 import com.example.ui.theme.LocalAppStrings
 import com.example.ui.theme.LocalPilingColors
 import com.example.ui.theme.PilingNotesTheme
-import com.example.ui.theme.AccentTeal
-import com.example.ui.theme.AccentTealDark
+import com.example.ui.theme.AccentIndigo
 import com.example.ui.theme.StatusBadRed
+import com.example.ui.theme.stringsFor
+import com.example.workforce.ui.WorkforceScreen
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -116,9 +127,10 @@ enum class AppTab(
   val selectedIcon: ImageVector,
   val unselectedIcon: ImageVector,
 ) {
-  DASHBOARD("الرئيسية", "nav_tab_dashboard", Icons.Filled.Dashboard, Icons.Outlined.Dashboard),
-  ROW("row", "nav_tab_row", Icons.Filled.GridView, Icons.Outlined.GridView),
-  REPORTS("التقارير", "nav_tab_reports", Icons.Filled.Assessment, Icons.Outlined.Assessment),
+  DASHBOARD("Home", "nav_tab_dashboard", Icons.Filled.Dashboard, Icons.Outlined.Dashboard),
+  ROW("Row", "nav_tab_row", Icons.Filled.GridView, Icons.Outlined.GridView),
+  REPORTS("Reports", "nav_tab_reports", Icons.Filled.Assessment, Icons.Outlined.Assessment),
+  CREW("Crew", "nav_tab_crew", Icons.Filled.Groups, Icons.Outlined.Groups),
 }
 
 private sealed interface ActiveSheet {
@@ -135,7 +147,6 @@ private sealed interface ActiveSheet {
     val returnToPointCoord: PointCoord? = null,
     val returnToPointTab: PointEditorTab = PointEditorTab.DISTANCES,
   ) : ActiveSheet
-  data object Reports : ActiveSheet
   data object Filter : ActiveSheet
   data object Menu : ActiveSheet
   data object SavedFiles : ActiveSheet
@@ -145,6 +156,9 @@ private sealed interface ActiveSheet {
   data object CenterSettings : ActiveSheet
   data object DistanceSettings : ActiveSheet
   data object ReportContent : ActiveSheet
+  data object VisibleRows : ActiveSheet
+  data object ExteriorLines : ActiveSheet
+  data object TJointLines : ActiveSheet
   data class CustomCommentsManager(
     val returnToPointCoord: PointCoord? = null,
     val returnToPointTab: PointEditorTab = PointEditorTab.COMMENTS,
@@ -163,7 +177,19 @@ fun PilingApp(viewModel: PilingViewModel = viewModel()) {
   val scope = rememberCoroutineScope()
   val snackbarHostState = remember { SnackbarHostState() }
 
-  var activeTab by rememberSaveable { mutableStateOf(AppTab.DASHBOARD) }
+  val sessionStore = remember(context) { SessionStore(context.applicationContext) }
+  var session by remember { mutableStateOf<UserSession?>(null) }
+  var sessionReady by remember { mutableStateOf(false) }
+  LaunchedEffect(sessionStore) {
+    sessionStore.sessionFlow.collect {
+      session = it
+      sessionReady = true
+    }
+  }
+
+  var activeTab by rememberSaveable(session?.role) {
+    mutableStateOf(landingTabFor(session?.role))
+  }
   var activeSheet by remember { mutableStateOf<ActiveSheet>(ActiveSheet.None) }
   var showAddCustomCommentDialog by remember { mutableStateOf(false) }
   var editingCustomComment by remember { mutableStateOf<com.example.domain.model.CustomCommentType?>(null) }
@@ -171,6 +197,10 @@ fun PilingApp(viewModel: PilingViewModel = viewModel()) {
   var lastToastIsError by remember { mutableStateOf(false) }
   var showSplash by remember { mutableStateOf(true) }
   val gridListState = rememberLazyListState()
+  val visibleLineNumbers =
+    remember(uiState.settings.visibleExteriorLines) {
+      (1..PilingConstants.LINES).filter { uiState.settings.isLineVisible(it) }
+    }
 
   LaunchedEffect(Unit) {
     delay(1100)
@@ -229,12 +259,13 @@ fun PilingApp(viewModel: PilingViewModel = viewModel()) {
     viewModel.events.collect { ev ->
       when (ev) {
         is UiEvent.Toast -> {
+          val eventStrings = stringsFor(viewModel.uiState.value.settings.language)
           lastToastIsError = ev.isError
           snackbarHostState.currentSnackbarData?.dismiss()
           val res =
             snackbarHostState.showSnackbar(
               message = ev.message,
-              actionLabel = if (ev.canUndo) "تراجع" else null,
+              actionLabel = if (ev.canUndo) eventStrings["Undo"] else null,
               duration = if (ev.canUndo) SnackbarDuration.Long else SnackbarDuration.Short,
             )
           if (res == SnackbarResult.ActionPerformed) {
@@ -243,21 +274,32 @@ fun PilingApp(viewModel: PilingViewModel = viewModel()) {
         }
         is UiEvent.OpenWhatsApp -> viewModel.sendWhatsAppText(ev.text)
         is UiEvent.ShareText -> viewModel.sharePlainText(ev.text)
-        is UiEvent.CopyText -> copyToClipboard(context, ev.text)
+        is UiEvent.CopyText ->
+          copyToClipboard(
+            context,
+            ev.text,
+            stringsFor(viewModel.uiState.value.settings.language)["Piling notes report"],
+          )
       }
     }
   }
 
-  LaunchedEffect(Unit) {
+  LaunchedEffect(visibleLineNumbers) {
     viewModel.scrollToLineEvents.collect { targetLine ->
       activeTab = AppTab.ROW
       delay(60)
       val stateNow = viewModel.uiState.value
-      val hasActuals = stateNow.currentRowActualSlopes.values.any { it.v.isNotBlank() || it.rel.isNotBlank() }
-      val hasNotes = stateNow.currentRowCells.values.any { it.hasAnyComment() }
+      val visibleSet = visibleLineNumbers.toSet()
+      val hasActuals =
+        stateNow.currentRowActualSlopes.any { (line, actual) ->
+          line in visibleSet && (actual.v.isNotBlank() || actual.rel.isNotBlank())
+        }
+      val hasNotes =
+        stateNow.currentRowCells.any { (coord, notes) ->
+          coord.line in visibleSet && notes.hasAnyComment()
+        }
       val hasInfoBanner = hasActuals || (!hasNotes && stateNow.currentSlopeRow == null)
-      val offset = (if (hasInfoBanner) 1 else 0) + 1
-      val idx = (offset + (targetLine - 1)).coerceAtLeast(0)
+      val idx = gridItemIndexForLine(targetLine, visibleLineNumbers, hasInfoBanner) ?: return@collect
       gridListState.animateScrollToItem(idx)
     }
   }
@@ -273,16 +315,22 @@ fun PilingApp(viewModel: PilingViewModel = viewModel()) {
     when {
       activeSheet is ActiveSheet.LineDistances -> {
         scope.launch {
+          val strings = stringsFor(viewModel.uiState.value.settings.language)
           lastToastIsError = false
           snackbarHostState.currentSnackbarData?.dismiss()
-          snackbarHostState.showSnackbar("اضغط «حفظ وإغلاق» لإغلاق نافذة المسافات")
+          snackbarHostState.showSnackbar(
+            strings["Press “Save & close” to close the distances window"]
+          )
         }
       }
       activeSheet is ActiveSheet.PointEditor && (activeSheet as ActiveSheet.PointEditor).coord != null -> {
         scope.launch {
+          val strings = stringsFor(viewModel.uiState.value.settings.language)
           lastToastIsError = false
           snackbarHostState.currentSnackbarData?.dismiss()
-          snackbarHostState.showSnackbar("اضغط «حفظ وإغلاق» لإغلاق نافذة النقطة")
+          snackbarHostState.showSnackbar(
+            strings["Press “Save & close” to close the point window"]
+          )
         }
       }
       activeSheet !is ActiveSheet.None -> activeSheet = ActiveSheet.None
@@ -297,12 +345,24 @@ fun PilingApp(viewModel: PilingViewModel = viewModel()) {
     fieldMode = uiState.settings.fieldMode,
     language = uiState.settings.language,
   ) {
+    val strings = LocalAppStrings.current
     if (showSplash) {
       SplashScreen()
       return@PilingNotesTheme
     }
-    if (!uiState.isSettingsLoaded) {
-      LoadingScreen("جارٍ تحميل البيانات…")
+    if (!sessionReady || !uiState.isSettingsLoaded) {
+      LoadingScreen(strings["Loading data…"])
+      return@PilingNotesTheme
+    }
+    val activeSession = session
+    if (activeSession == null) {
+      LoginScreen(
+        language = uiState.settings.language,
+        onToggleLanguage = {
+          viewModel.setLanguage(if (uiState.settings.language == "en") "ar" else "en")
+        },
+        onSignIn = { name, role -> scope.launch { sessionStore.signIn(name, role) } },
+      )
       return@PilingNotesTheme
     }
     Scaffold(
@@ -327,7 +387,7 @@ fun PilingApp(viewModel: PilingViewModel = viewModel()) {
                 TextButton(onClick = { data.performAction() }) {
                   Text(
                     text = act,
-                    color = if (lastToastIsError) Color.White else AccentTeal,
+                    color = if (lastToastIsError) Color.White else AccentIndigo,
                     fontWeight = FontWeight.ExtraBold,
                   )
                 }
@@ -359,16 +419,19 @@ fun PilingApp(viewModel: PilingViewModel = viewModel()) {
                 noteTypeTitles = uiState.settings.noteTypeTitles,
                 blockCommentCounts = uiState.blockCommentCounts,
                 metrics = uiState.dashboardMetrics,
+                visibleRows = uiState.settings.visibleRows,
+                visibleExteriorLines = uiState.settings.visibleExteriorLines,
                 totalReportsCount = uiState.totalReportsCount,
                 completedProjectsTodayCount = uiState.completedProjectsTodayCount,
                 savedFilesCount = uiState.savedFiles.size,
+                sessionName = activeSession.name,
+                sessionRole = activeSession.role,
                 onSelectBlock = viewModel::selectBlock,
                 onSelectRow = { r ->
                   viewModel.selectRow(r)
                   activeTab = AppTab.ROW
                 },
                 onSelectLinePrefix = viewModel::setLinePrefix,
-                onOpenSiteDirections = { activeSheet = ActiveSheet.SiteDirectionsSheet },
                 onFilterCommentClick = { noteType ->
                   viewModel.setFilter(noteType)
                   activeTab = AppTab.ROW
@@ -380,6 +443,7 @@ fun PilingApp(viewModel: PilingViewModel = viewModel()) {
                 onOpenAddCustomComment = { showAddCustomCommentDialog = true },
                 onOpenCommentsManager = { activeSheet = ActiveSheet.CustomCommentsManager() },
                 onOpenMenu = { activeSheet = ActiveSheet.Menu },
+                onOpenExteriorLines = { activeSheet = ActiveSheet.ExteriorLines },
               )
             }
 
@@ -391,7 +455,8 @@ fun PilingApp(viewModel: PilingViewModel = viewModel()) {
               val lastEditedInCurrentRow =
                 if (uiState.settings.lastEditedBlock == uiState.settings.activeBlock &&
                   uiState.settings.lastEditedRow == uiState.settings.activeRow &&
-                  uiState.settings.lastEditedLine in 1..PilingConstants.LINES
+                  uiState.settings.lastEditedLine in 1..PilingConstants.LINES &&
+                  uiState.settings.isLineVisible(uiState.settings.lastEditedLine)
                 ) {
                   uiState.settings.lastEditedLine
                 } else null
@@ -400,6 +465,8 @@ fun PilingApp(viewModel: PilingViewModel = viewModel()) {
                   activeBlock = uiState.settings.activeBlock,
                   activeRow = uiState.settings.activeRow,
                   linePrefix = uiState.settings.linePrefix,
+                  visibleRows = uiState.settings.visibleRows,
+                  visibleExteriorLines = uiState.settings.visibleExteriorLines,
                   siteDirections = uiState.settings.siteDirections,
                   centerCol = uiState.settings.centerColFor(4),
                   appearance = uiState.settings.reportAppearance,
@@ -418,8 +485,6 @@ fun PilingApp(viewModel: PilingViewModel = viewModel()) {
                   onSelectBlock = viewModel::selectBlock,
                   onSelectRow = viewModel::selectRow,
                   onSelectLinePrefix = viewModel::setLinePrefix,
-                  onOpenSiteDirections = { activeSheet = ActiveSheet.SiteDirectionsSheet },
-                  onOpenCenterSettings = { activeSheet = ActiveSheet.CenterSettings },
                   onOpenFilter = { activeSheet = ActiveSheet.Filter },
                   onTogglePen = viewModel::togglePenMode,
                   onToggleMultiSelect = viewModel::toggleMultiSelectMode,
@@ -445,6 +510,8 @@ fun PilingApp(viewModel: PilingViewModel = viewModel()) {
                     p6ColorHex = uiState.settings.reportAppearance.p6ColorHex,
                     customCommentTypes = uiState.settings.customCommentTypes,
                     lastEditedLine = lastEditedInCurrentRow,
+                    visibleExteriorLines = uiState.settings.visibleExteriorLines,
+                    tJointLines = uiState.settings.tJointLines,
                     activeFilter = uiState.activeFilter,
                     activeCustomFilterId = uiState.activeCustomFilterId,
                     multiSelectMode = uiState.multiSelectMode,
@@ -506,12 +573,10 @@ fun PilingApp(viewModel: PilingViewModel = viewModel()) {
                 noteTypeTitles = uiState.settings.noteTypeTitles,
                 blockCommentCounts = uiState.blockCommentCounts,
                 savedFilesCount = uiState.savedFiles.size,
+                visibleRows = uiState.settings.visibleRows,
                 rowCells = uiState.currentRowCells,
                 rowActualSlopes = uiState.currentRowActualSlopes,
                 fixedSlopeRow = uiState.currentSlopeRow,
-                blockCellsByRow = uiState.blockCellsByRow,
-                blockActualSlopesByRow = uiState.blockActualSlopesByRow,
-                blockFixedSlopesByRow = uiState.blockFixedSlopesByRow,
                 savedReports = uiState.savedReports,
                 previewBitmaps = previewBitmaps,
                 isBusyExport = isBusyExport,
@@ -524,6 +589,10 @@ fun PilingApp(viewModel: PilingViewModel = viewModel()) {
                 hiddenNoteKeys = uiState.settings.hiddenReportNoteKeys,
                 hiddenCustomIds = uiState.settings.hiddenReportCustomIds,
                 onOpenReportContent = { activeSheet = ActiveSheet.ReportContent },
+                visibleExteriorLines = uiState.settings.visibleExteriorLines,
+                tJointLines = uiState.settings.tJointLines,
+                onOpenVisibleRows = { activeSheet = ActiveSheet.VisibleRows },
+                onOpenExteriorLines = { activeSheet = ActiveSheet.ExteriorLines },
                 onOpenMenu = { activeSheet = ActiveSheet.Menu },
                 onRefreshPreview = viewModel::refreshReportPreview,
                 onSaveReportToRoom = viewModel::saveReportSnapshotToRoom,
@@ -537,9 +606,12 @@ fun PilingApp(viewModel: PilingViewModel = viewModel()) {
                       ReportMode.MATRIX -> "Piling_Matrix_"
                       ReportMode.DISTANCES -> "Piling_Distances_"
                       ReportMode.CIRCLES -> "Piling_Circles_"
+                      ReportMode.SUMMARY -> "Piling_Summary_"
+                      ReportMode.ISSUES -> "Piling_Issues_"
                     }
+                  val scopeTag = "R${uiState.settings.activeRow}"
                   pdfCreateLauncher.launch(
-                    "${prefix}${uiState.settings.activeBlock}_R${uiState.settings.activeRow}_${PilingMath.todayFormatted()}.pdf"
+                    "${prefix}${uiState.settings.activeBlock}_${scopeTag}_${PilingMath.todayFormatted()}.pdf"
                   )
                 },
                 onSharePdf = { mode -> viewModel.exportReportPdf(mode, shareAfter = true) },
@@ -548,16 +620,25 @@ fun PilingApp(viewModel: PilingViewModel = viewModel()) {
                 onSendWhatsApp = viewModel::sendWhatsAppText,
                 onShareText = viewModel::sharePlainText,
                 onCopyText = { txt ->
-                  copyToClipboard(context, txt)
+                  copyToClipboard(context, txt, strings["Piling notes report"])
                   scope.launch {
                     lastToastIsError = false
-                    snackbarHostState.showSnackbar("تم النسخ")
+                    snackbarHostState.showSnackbar(strings["Copied"])
                   }
                 },
                 onOpenLimits = { activeSheet = ActiveSheet.DistanceLimits(initialExterior = false) },
                 onOpenExteriorLimits = { activeSheet = ActiveSheet.DistanceLimits(initialExterior = true) },
                 limitsKey = uiState.settings.distanceLimits to uiState.settings.exteriorDistanceLimits,
                 onWipeRow = viewModel::wipeCurrentRow,
+                canWipeRow = activeSession.role.canWipeRows,
+                language = uiState.settings.language,
+              )
+            }
+
+            AppTab.CREW -> {
+              WorkforceScreen(
+                session = activeSession,
+                modifier = Modifier.fillMaxSize(),
               )
             }
           }
@@ -580,7 +661,7 @@ fun PilingApp(viewModel: PilingViewModel = viewModel()) {
                   modifier = Modifier.padding(horizontal = 22.dp, vertical = 18.dp),
                 ) {
                   CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.5.dp)
-                  Text("جارٍ إنشاء التقرير…", style = MaterialTheme.typography.labelLarge)
+                  Text(strings["Generating report…"], style = MaterialTheme.typography.labelLarge)
                 }
               }
             }
@@ -620,13 +701,16 @@ fun PilingApp(viewModel: PilingViewModel = viewModel()) {
             viewModel.saveSinglePoint(pt, notes, act, silent = true)
             if (pt.col < PilingConstants.colsForLine(pt.line)) {
               activeSheet = ActiveSheet.PointEditor(PointCoord(pt.line, pt.col + 1), isBulk = false)
-            } else if (pt.line < PilingConstants.LINES) {
-              activeSheet = ActiveSheet.PointEditor(PointCoord(pt.line + 1, 1), isBulk = false)
             } else {
-              activeSheet = ActiveSheet.None
-              scope.launch {
-                lastToastIsError = false
-                snackbarHostState.showSnackbar("تم الحفظ - آخر خط")
+              val nextLine = visibleLineNumbers.firstOrNull { it > pt.line }
+              if (nextLine != null) {
+                activeSheet = ActiveSheet.PointEditor(PointCoord(nextLine, 1), isBulk = false)
+              } else {
+                activeSheet = ActiveSheet.None
+                scope.launch {
+                  lastToastIsError = false
+                  snackbarHostState.showSnackbar(strings["Saved - last line"])
+                }
               }
             }
           },
@@ -675,14 +759,18 @@ fun PilingApp(viewModel: PilingViewModel = viewModel()) {
           },
           onNavigateLine = { delta ->
             if (coord != null) {
-              val nextLine = (coord.line + delta).coerceIn(1, PilingConstants.LINES)
-              val nextCol = coord.col.coerceAtMost(PilingConstants.colsForLine(nextLine))
-              activeSheet =
-                ActiveSheet.PointEditor(
-                  coord = PointCoord(nextLine, nextCol),
-                  isBulk = false,
-                  initialTab = sheet.initialTab,
-                )
+              val nextLine =
+                if (delta < 0) visibleLineNumbers.lastOrNull { it < coord.line }
+                else visibleLineNumbers.firstOrNull { it > coord.line }
+              if (nextLine != null) {
+                val nextCol = coord.col.coerceAtMost(PilingConstants.colsForLine(nextLine))
+                activeSheet =
+                  ActiveSheet.PointEditor(
+                    coord = PointCoord(nextLine, nextCol),
+                    isBulk = false,
+                    initialTab = sheet.initialTab,
+                  )
+              }
             }
           },
         )
@@ -697,7 +785,13 @@ fun PilingApp(viewModel: PilingViewModel = viewModel()) {
           limits = uiState.settings.limitsForLine(sheet.line),
           actualSlope = uiState.currentRowActualSlopes[sheet.line],
           fixedSlopeRow = uiState.currentSlopeRow,
-          onChangeLine = { nextLine -> activeSheet = ActiveSheet.LineDistances(nextLine) },
+          onChangeLine = { requestedLine ->
+            val nextLine =
+              if (requestedLine > sheet.line) visibleLineNumbers.firstOrNull { it > sheet.line }
+              else if (requestedLine < sheet.line) visibleLineNumbers.lastOrNull { it < sheet.line }
+              else null
+            nextLine?.let { activeSheet = ActiveSheet.LineDistances(it) }
+          },
           onSaveLine = { l, gaps, toast -> viewModel.saveLineDistances(l, gaps, toast) },
           onAutoAdjust = { l, gaps -> viewModel.autoAdjustLine(l, gaps) },
           onOpenLimits = {
@@ -733,74 +827,13 @@ fun PilingApp(viewModel: PilingViewModel = viewModel()) {
         )
       }
 
-      is ActiveSheet.Reports -> {
-        ReportsSheet(
-          block = uiState.settings.activeBlock,
-          row = uiState.settings.activeRow,
-          linePrefix = uiState.settings.linePrefix,
-          siteDirections = uiState.settings.siteDirections,
-          appearance = uiState.settings.reportAppearance,
-          customCommentTypes = uiState.settings.customCommentTypes,
-          noteTypeTitles = uiState.settings.noteTypeTitles,
-          rowCells = uiState.currentRowCells,
-          rowActualSlopes = uiState.currentRowActualSlopes,
-          fixedSlopeRow = uiState.currentSlopeRow,
-          blockCellsByRow = uiState.blockCellsByRow,
-          blockActualSlopesByRow = uiState.blockActualSlopesByRow,
-          blockFixedSlopesByRow = uiState.blockFixedSlopesByRow,
-          savedReports = uiState.savedReports,
-          previewBitmaps = previewBitmaps,
-          isBusyExport = isBusyExport,
-          isBusyPreview = isBusyPreview,
-          onOpenAppearance = { activeSheet = ActiveSheet.AppearanceSettings },
-          centerByRow = uiState.settings.centerByRow,
-          hiddenNoteKeys = uiState.settings.hiddenReportNoteKeys,
-          hiddenCustomIds = uiState.settings.hiddenReportCustomIds,
-          onOpenReportContent = { activeSheet = ActiveSheet.ReportContent },
-          onRefreshPreview = viewModel::refreshReportPreview,
-          onSaveReportToRoom = viewModel::saveReportSnapshotToRoom,
-          onDeleteSavedReport = viewModel::deleteReportSnapshot,
-          onSavePdfToPhone = { mode -> viewModel.exportReportPdf(mode, shareAfter = false) },
-          onSavePdfViaSaf = { mode ->
-            pendingSafPdfMode = mode
-            val prefix =
-              when (mode) {
-                ReportMode.LIST -> "Piling_"
-                ReportMode.MATRIX -> "Piling_Matrix_"
-                ReportMode.DISTANCES -> "Piling_Distances_"
-                ReportMode.CIRCLES -> "Piling_Circles_"
-              }
-            pdfCreateLauncher.launch(
-              "${prefix}${uiState.settings.activeBlock}_R${uiState.settings.activeRow}_${PilingMath.todayFormatted()}.pdf"
-            )
-          },
-          onSharePdf = { mode -> viewModel.exportReportPdf(mode, shareAfter = true) },
-          onSaveImageToPhone = { mode -> viewModel.exportReportImage(mode, shareAfter = false) },
-          onShareImage = { mode -> viewModel.exportReportImage(mode, shareAfter = true) },
-          onSendWhatsApp = viewModel::sendWhatsAppText,
-          onShareText = viewModel::sharePlainText,
-          onCopyText = { txt ->
-            copyToClipboard(context, txt)
-            scope.launch {
-              lastToastIsError = false
-              snackbarHostState.showSnackbar("تم النسخ")
-            }
-          },
-          onOpenLimits = { activeSheet = ActiveSheet.DistanceLimits(initialExterior = false) },
-          onOpenExteriorLimits = { activeSheet = ActiveSheet.DistanceLimits(initialExterior = true) },
-          limitsKey = uiState.settings.distanceLimits to uiState.settings.exteriorDistanceLimits,
-          onWipeRow = viewModel::wipeCurrentRow,
-          onDismiss = { activeSheet = ActiveSheet.None },
-        )
-      }
-
       is ActiveSheet.Filter -> {
         FilterSheet(
           activeFilter = uiState.activeFilter,
           activeCustomFilterId = uiState.activeCustomFilterId,
           customCommentTypes = uiState.settings.customCommentTypes,
           noteTypeTitles = uiState.settings.noteTypeTitles,
-          rowCells = uiState.currentRowCells,
+          rowCells = uiState.currentRowCells.filterKeys { uiState.settings.isLineVisible(it.line) },
           totalRowCount = uiState.rowCommentCounts.getOrElse(uiState.settings.activeRow) { 0 },
           onSelectFilter = viewModel::setFilter,
           onSelectCustomFilter = viewModel::setCustomFilter,
@@ -853,9 +886,17 @@ fun PilingApp(viewModel: PilingViewModel = viewModel()) {
           onOpenCenterSettings = { activeSheet = ActiveSheet.CenterSettings },
           onOpenDistanceSettings = { activeSheet = ActiveSheet.DistanceSettings },
           onOpenReportContent = { activeSheet = ActiveSheet.ReportContent },
+          visibleRows = uiState.settings.visibleRows,
+          onOpenVisibleRows = { activeSheet = ActiveSheet.VisibleRows },
+          visibleExteriorLines = uiState.settings.visibleExteriorLines,
+          onOpenExteriorLines = { activeSheet = ActiveSheet.ExteriorLines },
+          tJointLines = uiState.settings.tJointLines,
+          onOpenTJointLines = { activeSheet = ActiveSheet.TJointLines },
           slopeArrowFlip = uiState.settings.slopeArrowFlip,
           onToggleSlopeArrowFlip = viewModel::toggleSlopeArrowFlip,
-          onOpenLineDistances = { activeSheet = ActiveSheet.LineDistances(1) },
+          onOpenLineDistances = {
+            visibleLineNumbers.firstOrNull()?.let { activeSheet = ActiveSheet.LineDistances(it) }
+          },
           onOpenLimits = { activeSheet = ActiveSheet.DistanceLimits(initialExterior = false) },
           onOpenExteriorLimits = { activeSheet = ActiveSheet.DistanceLimits(initialExterior = true) },
           onExportBackupToPhone = { viewModel.exportBackupToPhone(null) },
@@ -867,6 +908,12 @@ fun PilingApp(viewModel: PilingViewModel = viewModel()) {
           },
           onOpenSavedFiles = { activeSheet = ActiveSheet.SavedFiles },
           onWipeCurrentRow = viewModel::wipeCurrentRow,
+          sessionName = activeSession.name,
+          sessionRole = activeSession.role,
+          canWipeRows = activeSession.role.canWipeRows,
+          canManageReportSettings = activeSession.role.canManageReportSettings,
+          canManageProjectSettings = activeSession.role.canManageProjectSettings,
+          onLogout = { scope.launch { sessionStore.signOut() } },
           onDismiss = { activeSheet = ActiveSheet.None },
         )
       }
@@ -970,6 +1017,38 @@ fun PilingApp(viewModel: PilingViewModel = viewModel()) {
         )
       }
 
+      is ActiveSheet.VisibleRows -> {
+        VisibleRowsSheet(
+          visibleRows = uiState.settings.visibleRows,
+          onToggleRow = viewModel::setRowVisible,
+          onShowAll = { viewModel.setAllRowsVisible(true) },
+          onHideAll = { viewModel.setAllRowsVisible(false) },
+          onDismiss = { activeSheet = ActiveSheet.None },
+        )
+      }
+
+      is ActiveSheet.ExteriorLines -> {
+        ExteriorLinesSheet(
+          linePrefix = uiState.settings.linePrefix,
+          visibleExteriorLines = uiState.settings.visibleExteriorLines,
+          onToggleLine = viewModel::setExteriorLineVisible,
+          onShowAll = { viewModel.setAllExteriorLinesVisible(true) },
+          onHideAll = { viewModel.setAllExteriorLinesVisible(false) },
+          onDismiss = { activeSheet = ActiveSheet.None },
+        )
+      }
+
+      is ActiveSheet.TJointLines -> {
+        TJointLinesSheet(
+          linePrefix = uiState.settings.linePrefix,
+          tJointLines = uiState.settings.tJointLines,
+          onToggleLine = viewModel::setTJointLine,
+          onSelectAll = { viewModel.setAllTJointLines(true) },
+          onClearAll = { viewModel.setAllTJointLines(false) },
+          onDismiss = { activeSheet = ActiveSheet.None },
+        )
+      }
+
       ActiveSheet.None -> Unit
     }
 
@@ -1004,14 +1083,16 @@ fun PilingApp(viewModel: PilingViewModel = viewModel()) {
         },
         title = {
           Text(
-            text = "السماح بالتخزين التلقائي على الهاتف",
+            text = strings["Allow automatic phone storage"],
             style = MaterialTheme.typography.titleMedium,
           )
         },
         text = {
           Text(
             text =
-              "يحفظ التطبيق جميع الملاحظات والنسخ الاحتياطية تلقائيًا على الهاتف لحماية بيانات العمل. يرجى السماح للتطبيق بالوصول إلى مجلد التخزين.",
+              strings[
+                "The app automatically saves all notes and backups to your phone to protect your work data. Allow access to a storage folder."
+              ],
             style = MaterialTheme.typography.bodyMedium,
           )
         },
@@ -1020,7 +1101,7 @@ fun PilingApp(viewModel: PilingViewModel = viewModel()) {
             onClick = { requestPhoneStoragePermission() },
             modifier = Modifier.testTag("grant_storage_permission_button"),
           ) {
-            Text("السماح بالتخزين")
+            Text(strings["Allow storage access"])
           }
         },
         dismissButton = {
@@ -1033,8 +1114,9 @@ fun PilingApp(viewModel: PilingViewModel = viewModel()) {
             modifier = Modifier.testTag("dismiss_storage_permission_button"),
           ) {
             Text(
-              if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) "حفظ في Downloads تلقائيًا"
-              else "لاحقًا"
+              if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
+                strings["Save to Downloads automatically"]
+              else strings["Later"]
             )
           }
         },
@@ -1050,60 +1132,86 @@ internal fun PilingBottomNavigationBar(
   onSelectTab: (AppTab) -> Unit,
 ) {
   val ext = LocalPilingColors.current
-  NavigationBar(
-    containerColor = MaterialTheme.colorScheme.surface,
-    tonalElevation = 4.dp,
-    windowInsets = NavigationBarDefaults.windowInsets,
-    modifier = Modifier.testTag("bottom_navigation_bar"),
+  val strings = LocalAppStrings.current
+  Surface(
+    color = MaterialTheme.colorScheme.surface,
+    modifier = Modifier.fillMaxWidth().testTag("bottom_navigation_bar"),
   ) {
-    val strings = LocalAppStrings.current
-    AppTab.entries.forEach { tab ->
-      val selected = tab == activeTab
-      val tabLabel =
-        when (tab) {
-          AppTab.DASHBOARD -> strings.navDashboard
-          AppTab.ROW -> strings.navRow
-          AppTab.REPORTS -> strings.navReports
-        }
-      NavigationBarItem(
-        selected = selected,
-        onClick = { onSelectTab(tab) },
-        icon = {
-          val iconVector = if (selected) tab.selectedIcon else tab.unselectedIcon
-          if (tab == AppTab.REPORTS && totalReportsCount > 0) {
-            BadgedBox(
-              badge = {
-                Badge(
-                  containerColor = AccentTeal,
-                  contentColor = Color(0xFF10222B),
-                ) {
-                  Text(totalReportsCount.toString())
-                }
-              }
+    Column(modifier = Modifier.fillMaxWidth()) {
+      HorizontalDivider(color = ext.lineBorder, thickness = 1.dp)
+      Row(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        modifier =
+          Modifier.fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+      ) {
+        AppTab.entries.forEach { tab ->
+          val selected = tab == activeTab
+          val tabLabel = strings[tab.label]
+          val tint =
+            if (selected) MaterialTheme.colorScheme.primary else ext.mutedText
+          Surface(
+            onClick = { onSelectTab(tab) },
+            shape = RoundedCornerShape(14.dp),
+            color =
+              if (selected) {
+                MaterialTheme.colorScheme.primary.copy(alpha = if (ext.isDark) 0.16f else 0.09f)
+              } else {
+                Color.Transparent
+              },
+            border =
+              if (selected) {
+                BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.30f))
+              } else {
+                null
+              },
+            modifier = Modifier.weight(1f).heightIn(min = 52.dp).testTag(tab.testTag),
+          ) {
+            Column(
+              horizontalAlignment = Alignment.CenterHorizontally,
+              verticalArrangement = Arrangement.Center,
+              modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
             ) {
-              Icon(imageVector = iconVector, contentDescription = tabLabel)
+              val iconVector = if (selected) tab.selectedIcon else tab.unselectedIcon
+              if (tab == AppTab.REPORTS && totalReportsCount > 0) {
+                BadgedBox(
+                  badge = {
+                    Badge(
+                      containerColor = MaterialTheme.colorScheme.onSurface,
+                      contentColor = MaterialTheme.colorScheme.surface,
+                    ) {
+                      Text(totalReportsCount.toString())
+                    }
+                  }
+                ) {
+                  Icon(
+                    imageVector = iconVector,
+                    contentDescription = tabLabel,
+                    tint = tint,
+                    modifier = Modifier.size(21.dp),
+                  )
+                }
+              } else {
+                Icon(
+                  imageVector = iconVector,
+                  contentDescription = tabLabel,
+                  tint = tint,
+                  modifier = Modifier.size(21.dp),
+                )
+              }
+              Spacer(Modifier.height(3.dp))
+              Text(
+                text = tabLabel,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
+                color = tint,
+                maxLines = 1,
+              )
             }
-          } else {
-            Icon(imageVector = iconVector, contentDescription = tabLabel)
           }
-        },
-        label = {
-          Text(
-            text = tabLabel,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold,
-          )
-        },
-        colors =
-          NavigationBarItemDefaults.colors(
-            selectedIconColor = if (ext.isDark) AccentTeal else AccentTealDark,
-            selectedTextColor = if (ext.isDark) AccentTeal else AccentTealDark,
-            indicatorColor = AccentTeal.copy(alpha = if (ext.isDark) 0.22f else 0.18f),
-            unselectedIconColor = ext.mutedText,
-            unselectedTextColor = ext.mutedText,
-          ),
-        modifier = Modifier.testTag(tab.testTag),
-      )
+        }
+      }
     }
   }
 }
@@ -1111,6 +1219,7 @@ internal fun PilingBottomNavigationBar(
 @Composable
 private fun SplashScreen() {
   val ext = LocalPilingColors.current
+  val strings = LocalAppStrings.current
   Box(
     modifier =
       Modifier.fillMaxSize()
@@ -1122,7 +1231,7 @@ private fun SplashScreen() {
       BrandEmblem(modifier = Modifier.size(104.dp))
       Spacer(Modifier.height(18.dp))
       Text(
-        "ملاحظات الحفر",
+        strings["Piling Notes"],
         style = MaterialTheme.typography.headlineSmall,
         fontWeight = FontWeight.ExtraBold,
       )
@@ -1132,7 +1241,7 @@ private fun SplashScreen() {
         color = ext.mutedText,
       )
       Spacer(Modifier.height(26.dp))
-      CircularProgressIndicator(modifier = Modifier.size(26.dp), strokeWidth = 2.5.dp, color = AccentTeal)
+      CircularProgressIndicator(modifier = Modifier.size(26.dp), strokeWidth = 2.5.dp, color = AccentIndigo)
     }
   }
 }
@@ -1145,16 +1254,24 @@ private fun LoadingScreen(message: String) {
     contentAlignment = Alignment.Center,
   ) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-      CircularProgressIndicator(modifier = Modifier.size(34.dp), strokeWidth = 3.dp, color = AccentTeal)
+      CircularProgressIndicator(modifier = Modifier.size(34.dp), strokeWidth = 3.dp, color = AccentIndigo)
       Spacer(Modifier.height(14.dp))
       Text(message, style = MaterialTheme.typography.labelLarge, color = ext.mutedText)
     }
   }
 }
 
-private fun copyToClipboard(context: Context, text: String) {
+private fun landingTabFor(role: UserRole?): AppTab =
+  when (role) {
+    UserRole.TECHNICIAN -> AppTab.ROW
+    UserRole.SUPERVISOR -> AppTab.DASHBOARD
+    UserRole.ENGINEER -> AppTab.REPORTS
+    null -> AppTab.ROW
+  }
+
+private fun copyToClipboard(context: Context, text: String, label: String) {
   val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
-  cm.setPrimaryClip(ClipData.newPlainText("تقرير ملاحظات الحفر", text))
+  cm.setPrimaryClip(ClipData.newPlainText(label, text))
 }
 
 private fun queryDisplayName(context: Context, uri: Uri): String? {

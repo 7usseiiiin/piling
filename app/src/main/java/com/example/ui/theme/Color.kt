@@ -2,23 +2,29 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Core Brand & Industrial Field Palette
-val DeepSlate = Color(0xFF10222B)
-val DeepSlateDark = Color(0xFF0D171C)
-val DarkPanel = Color(0xFF16252C)
-val DarkLine = Color(0xFF2A3D45)
-val DarkText = Color(0xFFEAF0EE)
-val DarkMute = Color(0xFF93A6AE)
+// Core Brand Palette — modern indigo/lavender dashboard system
+val DeepSlate = Color(0xFF17142E)
+val DeepSlateDark = Color(0xFF0E0B22)
+val DarkPanel = Color(0xFF1C1840)
+val DarkLine = Color(0xFF302A58)
+val DarkText = Color(0xFFF2EFFF)
+val DarkMute = Color(0xFFA7A1C8)
 
-val LightBg = Color(0xFFEEF1F0)
+val LightBg = Color(0xFFF4F2FB)
 val LightPanel = Color(0xFFFFFFFF)
-val LightLine = Color(0xFFD5DDDB)
-val LightMute = Color(0xFF5F727C)
+val LightLine = Color(0xFFE7E3F4)
+val LightMute = Color(0xFF76718F)
 
-val AccentTeal = Color(0xFF14B8A6)
-val AccentTealDark = Color(0xFF0F766E)
-val CenterTintLight = Color(0xFFE4F5F2)
-val CenterTintDark = Color(0xFF11302D)
+val AccentIndigo = Color(0xFF5B3DF5)
+val AccentIndigoDark = Color(0xFF4326CF)
+val AccentIndigoSoft = Color(0xFF8B74FF)
+val LavenderTint = Color(0xFFEFEBFF)
+val CenterTintLight = Color(0xFFEDE9FE)
+val CenterTintDark = Color(0xFF2A2456)
+
+val NavyPanel = Color(0xFF241F4F)
+val NavyPanelSoft = Color(0xFF2E2860)
+val MintGreen = Color(0xFF34D399)
 
 // Pile Note Semantic Colors (matched 1:1 with engineering chart)
 val AugerBrown = Color(0xFF9A6B3F)
@@ -37,8 +43,8 @@ val StatusBadRed = Color(0xFFD64545)
 val StatusBadBg = Color(0xFFFDECEC)
 val WhatsAppGreen = Color(0xFF1FA855)
 val OppOrangeBg = Color(0xFFFFF0E0)
-val LineCommentTintLight = Color(0xFFE8F6F4)
-val LineCommentTintDark = Color(0xFF15302E)
+val LineCommentTintLight = Color(0xFFF0EDFF)
+val LineCommentTintDark = Color(0xFF221D4A)
 
 // Slope badges
 val SlopeSouthBg = Color(0xFF6B7C85)

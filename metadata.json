@@ -2,5 +2,5 @@
   "name": "ملاحظات الحفر",
   "description": "تطبيق ميداني احترافي لتسجيل ملاحظات ومسافات وميل الحفر لمشاريع الطاقة الشمسية مع التخزين المحلي وتقارير PDF",
   "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+  "majorCapabilities": []
 }

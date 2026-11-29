@@ -12,6 +12,7 @@ import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -75,16 +76,15 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.domain.model.CenterSlopeActual
 import com.example.domain.model.PileNotes
+import com.example.domain.model.PilingConstants
 import com.example.domain.model.ReportMode
+import com.example.ui.theme.LocalAppStrings
 import com.example.ui.theme.LocalPilingColors
-import com.example.ui.theme.AccentTeal
+import com.example.ui.theme.AccentIndigo
 import kotlin.math.roundToInt
 
 @Composable
 internal fun ReportSummaryStrip(
-  block: String,
-  row: Int,
-  rowCells: Map<PointCoordCompat, PileNotes> = emptyMap(),
   commentedPilesCount: Int,
   activeLinesCount: Int,
   distancesCount: Int,
@@ -92,51 +92,54 @@ internal fun ReportSummaryStrip(
   modifier: Modifier = Modifier,
 ) {
   val ext = LocalPilingColors.current
+  val strings = LocalAppStrings.current
   val pills =
     listOf(
-      "النطاق" to "$block · Row $row",
-      "بايلات معلّقة" to commentedPilesCount.toString(),
-      "صفوف نشطة" to activeLinesCount.toString(),
-      "مسافات" to distancesCount.toString(),
-      "ميل فعلي" to actualSlopesCount.toString(),
+      strings["Commented piles"] to commentedPilesCount.toString(),
+      strings["Active lines"] to activeLinesCount.toString(),
+      strings["Distances"] to distancesCount.toString(),
+      strings["Actual slope"] to actualSlopesCount.toString(),
     )
 
-  Row(
-    horizontalArrangement = Arrangement.spacedBy(6.dp),
+  BoxWithConstraints(
     modifier =
       modifier
         .fillMaxWidth()
-        .horizontalScroll(rememberScrollState())
         .testTag("report_summary_bar"),
   ) {
-    pills.forEachIndexed { idx, (label, value) ->
-      Surface(
-        shape = RoundedCornerShape(12.dp),
-        color =
-          if (idx == 0) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
-          else MaterialTheme.colorScheme.surface,
-        border =
-          BorderStroke(
-            1.dp,
-            if (idx == 0) MaterialTheme.colorScheme.primary.copy(alpha = 0.4f) else ext.lineBorder,
-          ),
-      ) {
-        Column(
-          horizontalAlignment = Alignment.CenterHorizontally,
-          modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-        ) {
-          Text(
-            text = value,
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.ExtraBold,
-            color =
-              if (idx == 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-          )
-          Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = ext.mutedText,
-          )
+    val columns = if (maxWidth < 400.dp) 2 else 4
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+      pills.chunked(columns).forEach { rowPills ->
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+          rowPills.forEach { (label, value) ->
+            Surface(
+              shape = RoundedCornerShape(12.dp),
+              color = MaterialTheme.colorScheme.surface,
+              border = BorderStroke(1.dp, ext.lineBorder),
+              modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+            ) {
+              Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+              ) {
+                Text(
+                  text = value,
+                  style = MaterialTheme.typography.labelLarge,
+                  fontWeight = FontWeight.ExtraBold,
+                  color = MaterialTheme.colorScheme.onSurface,
+                  maxLines = 1,
+                )
+                Text(
+                  text = label,
+                  style = MaterialTheme.typography.labelSmall,
+                  color = ext.mutedText,
+                  textAlign = TextAlign.Center,
+                  maxLines = 2,
+                )
+              }
+            }
+          }
         }
       }
     }
@@ -148,15 +151,20 @@ internal typealias PointCoordCompat = com.example.domain.model.PointCoord
 internal fun computeRowReportStats(
   rowCells: Map<com.example.domain.model.PointCoord, PileNotes>,
   rowActualSlopes: Map<Int, CenterSlopeActual>,
+  visibleExteriorLines: Set<Int> = PilingConstants.ALL_EXTERIOR_LINES,
 ): RowReportStats {
-  val commentedPiles = rowCells.values.count { it.hasAnyComment() }
+  fun lineVisible(line: Int): Boolean =
+    !PilingConstants.isExteriorLine(line) || line in visibleExteriorLines
+  val visibleCells = rowCells.filterKeys { lineVisible(it.line) }
+  val visibleActuals = rowActualSlopes.filterKeys(::lineVisible)
+  val commentedPiles = visibleCells.values.count { it.hasAnyComment() }
   val activeLines =
-    (rowCells.filter { !it.value.isCompletelyEmpty() }.keys.map { it.line } +
-      rowActualSlopes.filter { it.value.v.isNotBlank() || it.value.rel.isNotBlank() }.keys)
+    (visibleCells.filter { !it.value.isCompletelyEmpty() }.keys.map { it.line } +
+      visibleActuals.filter { it.value.v.isNotBlank() || it.value.rel.isNotBlank() }.keys)
       .distinct()
       .size
-  val distancesCount = rowCells.values.count { it.lineDist?.v?.isNotBlank() == true }
-  val actualSlopesCount = rowActualSlopes.values.count { it.v.isNotBlank() || it.rel.isNotBlank() }
+  val distancesCount = visibleCells.values.count { it.lineDist?.v?.isNotBlank() == true }
+  val actualSlopesCount = visibleActuals.values.count { it.v.isNotBlank() || it.rel.isNotBlank() }
   return RowReportStats(
     commentedPiles = commentedPiles,
     activeLines = activeLines,
@@ -179,9 +187,13 @@ internal fun ZoomableA4Preview(
   row: Int,
   block: String,
   mode: ReportMode,
+  scopeLabel: String? = null,
   isBusyPreview: Boolean,
   onOpenFullscreen: (pageIndex: Int) -> Unit,
 ) {
+  val strings = LocalAppStrings.current
+  val scopeText = scopeLabel ?: strings.format("Row %1\$d", row)
+  val modeLabel = mode.label(strings.language)
   val ext = LocalPilingColors.current
   var selectedPage by remember(bitmaps, mode, row, block) { mutableIntStateOf(0) }
   var showAllPages by remember(bitmaps, mode) { mutableStateOf(false) }
@@ -240,7 +252,7 @@ internal fun ZoomableA4Preview(
           CircularProgressIndicator(modifier = Modifier.size(32.dp), strokeWidth = 3.dp)
           Spacer(Modifier.height(10.dp))
           Text(
-            text = "جارٍ تجهيز معاينة صفحات A4...",
+            text = strings["Preparing A4 page preview…"],
             style = MaterialTheme.typography.bodyMedium,
             color = ext.mutedText,
           )
@@ -269,14 +281,18 @@ internal fun ZoomableA4Preview(
           }
           Spacer(Modifier.height(10.dp))
           Text(
-            text = "لا توجد ملاحظات مسجلة في Row $row لإنشاء معاينة ${mode.label}",
+            text = strings.format(
+              "No notes recorded in %1\$s to create a %2\$s preview",
+              scopeText,
+              modeLabel,
+            ),
             style = MaterialTheme.typography.bodyMedium,
             fontWeight = FontWeight.SemiBold,
             color = ext.mutedText,
             textAlign = TextAlign.Center,
           )
           Text(
-            text = "أضف ملاحظات أو مسافات من شبكة الحفر لتظهر صفحة A4 الجاهزة للطباعة هنا.",
+            text = strings["Add notes or distances from the drilling grid to see the print-ready A4 page here."],
             style = MaterialTheme.typography.bodySmall,
             color = ext.mutedText,
             textAlign = TextAlign.Center,
@@ -296,15 +312,15 @@ internal fun ZoomableA4Preview(
           Column(modifier = Modifier.weight(1f)) {
             Text(
               text =
-                if (showAllPages) "معاينة A4 · كل الصفحات (${bitmaps.size})"
-                else "معاينة A4 · صفحة ${safePage + 1} من ${bitmaps.size}",
+                if (showAllPages) strings.format("A4 preview · All pages (%1\$d)", bitmaps.size)
+                else strings.format("A4 preview · Page %1\$d of %2\$d", safePage + 1, bitmaps.size),
               style = MaterialTheme.typography.labelLarge,
               fontWeight = FontWeight.Bold,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
             )
             Text(
-              text = "$block · ${mode.label} · ${(scale * 100).roundToInt()}%",
+              text = "$block · $scopeText · $modeLabel · ${(scale * 100).roundToInt()}%",
               style = MaterialTheme.typography.labelSmall,
               color = ext.mutedText,
             )
@@ -325,7 +341,7 @@ internal fun ZoomableA4Preview(
               Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
                 Icon(
                   imageVector = Icons.Default.ZoomOut,
-                  contentDescription = "تصغير",
+                  contentDescription = strings["Zoom out"],
                   modifier = Modifier.size(18.dp),
                 )
               }
@@ -342,7 +358,7 @@ internal fun ZoomableA4Preview(
                 Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp)) {
                   Icon(
                     imageVector = Icons.Default.Refresh,
-                    contentDescription = "إعادة ضبط التكبير",
+                    contentDescription = strings["Reset zoom"],
                     modifier = Modifier.size(18.dp),
                   )
                 }
@@ -360,7 +376,7 @@ internal fun ZoomableA4Preview(
               Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
                 Icon(
                   imageVector = Icons.Default.ZoomIn,
-                  contentDescription = "تكبير",
+                  contentDescription = strings["Zoom in"],
                   modifier = Modifier.size(18.dp),
                 )
               }
@@ -379,13 +395,13 @@ internal fun ZoomableA4Preview(
               ) {
                 Icon(
                   imageVector = Icons.Default.Fullscreen,
-                  contentDescription = "ملء الشاشة",
+                  contentDescription = strings["Fullscreen"],
                   tint = MaterialTheme.colorScheme.primary,
                   modifier = Modifier.size(18.dp),
                 )
                 Spacer(Modifier.width(4.dp))
                 Text(
-                  text = "تكبير كامل",
+                  text = strings["Expand preview"],
                   style = MaterialTheme.typography.labelMedium,
                   fontWeight = FontWeight.Bold,
                   color = MaterialTheme.colorScheme.primary,
@@ -421,7 +437,7 @@ internal fun ZoomableA4Preview(
               ) {
                 Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp)) {
                   Text(
-                    text = "صفحة ${idx + 1}",
+                    text = strings.format("Page %1\$d", idx + 1),
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
                     color =
@@ -446,7 +462,7 @@ internal fun ZoomableA4Preview(
             ) {
               Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp)) {
                 Text(
-                  text = "كل الصفحات",
+                  text = strings["All pages"],
                   style = MaterialTheme.typography.labelMedium,
                   fontWeight = if (showAllPages) FontWeight.Bold else FontWeight.Medium,
                   color =
@@ -481,7 +497,7 @@ internal fun ZoomableA4Preview(
             val pageNum = if (showAllPages) renderIdx else safePage
             Image(
               bitmap = bmp.asImageBitmap(),
-              contentDescription = "معاينة صفحة التقرير ${pageNum + 1}",
+              contentDescription = strings.format("Report page %1\$d preview", pageNum + 1),
               contentScale = ContentScale.FillWidth,
               modifier =
                 Modifier.fillMaxWidth()
@@ -495,7 +511,7 @@ internal fun ZoomableA4Preview(
         }
 
         Text(
-          text = "اضغط على الورقة أو اسحب بإصبعين للتكبير والتحريك · أو افتح العرض الكامل",
+          text = strings["Tap the page or pinch with two fingers to zoom and pan · Open fullscreen for a larger view"],
           style = MaterialTheme.typography.labelSmall,
           color = ext.mutedText,
           textAlign = TextAlign.Center,
@@ -513,6 +529,7 @@ internal fun FullscreenReportPreviewDialog(
   block: String,
   row: Int,
   mode: ReportMode,
+  scopeLabel: String? = null,
   isBusyExport: Boolean,
   onSavePdf: () -> Unit,
   onSaveImage: () -> Unit,
@@ -520,6 +537,9 @@ internal fun FullscreenReportPreviewDialog(
   onDismiss: () -> Unit,
 ) {
   if (bitmaps.isEmpty()) return
+  val strings = LocalAppStrings.current
+  val modeLabel = mode.label(strings.language)
+  val scopeText = scopeLabel ?: strings.format("Row %1\$d", row)
   var currentPage by remember(bitmaps, initialPage) {
     mutableIntStateOf(initialPage.coerceIn(0, bitmaps.lastIndex))
   }
@@ -579,7 +599,7 @@ internal fun FullscreenReportPreviewDialog(
         ) {
           Column(modifier = Modifier.weight(1f)) {
             Text(
-              text = "${mode.label} · $block - Row $row",
+              text = "$modeLabel · $block - $scopeText",
               style = MaterialTheme.typography.titleSmall,
               fontWeight = FontWeight.ExtraBold,
               color = Color.White,
@@ -587,9 +607,14 @@ internal fun FullscreenReportPreviewDialog(
               overflow = TextOverflow.Ellipsis,
             )
             Text(
-              text = "صفحة ${currentPage + 1} من ${bitmaps.size} · ${(scale * 100).roundToInt()}%",
+              text = strings.format(
+                "Page %1\$d of %2\$d · %3\$d%%",
+                currentPage + 1,
+                bitmaps.size,
+                (scale * 100).roundToInt(),
+              ),
               style = MaterialTheme.typography.labelSmall,
-              color = AccentTeal,
+              color = AccentIndigo,
             )
           }
 
@@ -599,7 +624,7 @@ internal fun FullscreenReportPreviewDialog(
           ) {
             Icon(
               imageVector = Icons.Default.Refresh,
-              contentDescription = "إعادة ضبط",
+              contentDescription = strings["Reset"],
               tint = Color.White,
             )
           }
@@ -610,7 +635,7 @@ internal fun FullscreenReportPreviewDialog(
           ) {
             Icon(
               imageVector = Icons.Default.Close,
-              contentDescription = "إغلاق المعاينة",
+              contentDescription = strings["Close preview"],
               tint = Color.White,
             )
           }
@@ -629,7 +654,7 @@ internal fun FullscreenReportPreviewDialog(
         ) {
           Image(
             bitmap = bitmaps[currentPage].asImageBitmap(),
-            contentDescription = "معاينة كاملة صفحة ${currentPage + 1}",
+            contentDescription = strings.format("Fullscreen page %1\$d preview", currentPage + 1),
             contentScale = ContentScale.Fit,
             modifier =
               Modifier.fillMaxSize()
@@ -668,8 +693,8 @@ internal fun FullscreenReportPreviewDialog(
                   shape = RoundedCornerShape(10.dp),
                   modifier = Modifier.heightIn(min = 48.dp),
                 ) {
-                  Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "السابق", tint = Color.White)
-                  Text("السابق", color = Color.White)
+                  Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = strings["Previous"], tint = Color.White)
+                  Text(strings["Previous"], color = Color.White)
                 }
                 OutlinedButton(
                   onClick = { currentPage = (currentPage + 1).coerceAtMost(bitmaps.lastIndex) },
@@ -678,8 +703,8 @@ internal fun FullscreenReportPreviewDialog(
                   shape = RoundedCornerShape(10.dp),
                   modifier = Modifier.heightIn(min = 48.dp),
                 ) {
-                  Text("التالي", color = Color.White)
-                  Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "التالي", tint = Color.White)
+                  Text(strings["Next"], color = Color.White)
+                  Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = strings["Next"], tint = Color.White)
                 }
               }
             } else {
@@ -694,7 +719,7 @@ internal fun FullscreenReportPreviewDialog(
                 shape = RoundedCornerShape(10.dp),
                 modifier = Modifier.heightIn(min = 48.dp),
               ) {
-                Icon(Icons.Default.ZoomOut, contentDescription = "تصغير", tint = Color.White)
+                Icon(Icons.Default.ZoomOut, contentDescription = strings["Zoom out"], tint = Color.White)
               }
               OutlinedButton(
                 onClick = { setZoom(scale + 0.6f) },
@@ -703,7 +728,7 @@ internal fun FullscreenReportPreviewDialog(
                 shape = RoundedCornerShape(10.dp),
                 modifier = Modifier.heightIn(min = 48.dp),
               ) {
-                Icon(Icons.Default.ZoomIn, contentDescription = "تكبير", tint = Color.White)
+                Icon(Icons.Default.ZoomIn, contentDescription = strings["Zoom in"], tint = Color.White)
               }
             }
           }
@@ -715,7 +740,7 @@ internal fun FullscreenReportPreviewDialog(
             Button(
               onClick = onSavePdf,
               enabled = !isBusyExport,
-              colors = ButtonDefaults.buttonColors(containerColor = AccentTeal, contentColor = Color(0xFF10222B)),
+              colors = ButtonDefaults.buttonColors(containerColor = AccentIndigo, contentColor = Color(0xFF10222B)),
               shape = RoundedCornerShape(12.dp),
               modifier = Modifier.weight(1f).heightIn(min = 48.dp),
             ) {
@@ -732,7 +757,7 @@ internal fun FullscreenReportPreviewDialog(
             ) {
               Icon(Icons.Default.Image, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
               Spacer(Modifier.width(4.dp))
-              Text("صورة HD", color = Color.White)
+              Text(strings["HD image"], color = Color.White)
             }
             OutlinedButton(
               onClick = onSharePdf,
@@ -743,7 +768,7 @@ internal fun FullscreenReportPreviewDialog(
             ) {
               Icon(Icons.Default.Share, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
               Spacer(Modifier.width(4.dp))
-              Text("مشاركة", color = Color.White)
+              Text(strings["Share"], color = Color.White)
             }
           }
         }

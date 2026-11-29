@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import com.example.domain.model.CustomCommentType
 import com.example.domain.model.NoteType
 import com.example.domain.model.PilingMath
+import com.example.ui.theme.LocalAppStrings
 import com.example.ui.theme.LocalPilingColors
 import com.example.ui.theme.StatusBadRed
 
@@ -85,12 +86,13 @@ fun AddCustomCommentDialog(
   var colorHex by remember(initialColorHex) { mutableStateOf(initialColorHex.ifBlank { CUSTOM_COLOR_PALETTE.first() }) }
   val selectedColor = remember(colorHex) { PilingMath.parseComposeColor(colorHex, Color(0xFF0EA5E9)) }
   val ext = LocalPilingColors.current
+  val strings = LocalAppStrings.current
 
   AlertDialog(
     onDismissRequest = onDismiss,
     title = {
       Text(
-        text = if (isEdit) "تعديل الكومنت" else "إضافة كومنت جديد",
+        text = if (isEdit) strings["Edit comment"] else strings["Add new comment"],
         style = MaterialTheme.typography.titleMedium,
         fontWeight = FontWeight.ExtraBold,
       )
@@ -103,8 +105,8 @@ fun AddCustomCommentDialog(
         OutlinedTextField(
           value = name,
           onValueChange = { name = it },
-          label = { Text("اسم الكومنت") },
-          placeholder = { Text("مثال: حقن خرسانة أو إعادة حفر") },
+          label = { Text(strings["Comment name"]) },
+          placeholder = { Text(strings["Example: concrete pouring or redrilling"]) },
           singleLine = true,
           modifier = Modifier.fillMaxWidth().testTag("custom_comment_name_input"),
         )
@@ -128,7 +130,7 @@ fun AddCustomCommentDialog(
           OutlinedTextField(
             value = symbol,
             onValueChange = { if (it.length <= 2) symbol = it },
-            label = { Text("الرمز المختصر") },
+            label = { Text(strings["Short symbol"]) },
             singleLine = true,
             modifier = Modifier.weight(1f).testTag("custom_comment_symbol_input"),
           )
@@ -136,7 +138,7 @@ fun AddCustomCommentDialog(
 
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
           Text(
-            text = "اختر رمزًا سريعًا:",
+            text = strings["Choose a quick symbol:"],
             style = MaterialTheme.typography.labelMedium,
             color = ext.mutedText,
           )
@@ -172,7 +174,7 @@ fun AddCustomCommentDialog(
 
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
           Text(
-            text = "لون الدائرة والكومنت:",
+            text = strings["Circle and comment color:"],
             style = MaterialTheme.typography.labelMedium,
             color = ext.mutedText,
           )
@@ -197,7 +199,7 @@ fun AddCustomCommentDialog(
                     if (isSel) {
                       Icon(
                         imageVector = Icons.Default.Check,
-                        contentDescription = "محدد",
+                        contentDescription = strings["Selected"],
                         tint = Color.White,
                         modifier = Modifier.size(20.dp),
                       )
@@ -221,7 +223,7 @@ fun AddCustomCommentDialog(
         enabled = name.trim().isNotEmpty(),
         modifier = Modifier.heightIn(min = 48.dp).testTag("custom_comment_save_button"),
       ) {
-        Text(if (isEdit) "حفظ التعديل" else "إضافة الكومنت")
+        Text(if (isEdit) strings["Save changes"] else strings["Add comment"])
       }
     },
     dismissButton = {
@@ -229,7 +231,7 @@ fun AddCustomCommentDialog(
         onClick = onDismiss,
         modifier = Modifier.heightIn(min = 48.dp),
       ) {
-        Text("إلغاء")
+        Text(strings["Cancel"])
       }
     },
   )
@@ -244,7 +246,9 @@ fun EditBuiltInCommentTitleDialog(
   onDismiss: () -> Unit,
 ) {
   var titleText by remember(type, currentTitle) { mutableStateOf(currentTitle) }
-  val isModified = titleText.trim() != type.arabicName
+  val strings = LocalAppStrings.current
+  val defaultTitle = type.displayName(language = strings.language)
+  val isModified = titleText.trim() != defaultTitle
 
   AlertDialog(
     onDismissRequest = onDismiss,
@@ -255,7 +259,7 @@ fun EditBuiltInCommentTitleDialog(
       ) {
         Box(modifier = Modifier.size(16.dp).clip(CircleShape).background(type.color))
         Text(
-          text = "تعديل اسم الكومنت",
+          text = strings["Edit comment name"],
           style = MaterialTheme.typography.titleMedium,
           fontWeight = FontWeight.ExtraBold,
         )
@@ -267,23 +271,23 @@ fun EditBuiltInCommentTitleDialog(
         modifier = Modifier.fillMaxWidth(),
       ) {
         Text(
-          text = "الاسم الافتراضي: ${type.arabicName} (${type.englishName})",
+          text = strings.format("Default name: %1\$s", defaultTitle),
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         OutlinedTextField(
           value = titleText,
           onValueChange = { titleText = it },
-          label = { Text("عنوان الكومنت الجديد") },
+          label = { Text(strings["New comment title"]) },
           singleLine = true,
           modifier = Modifier.fillMaxWidth().testTag("builtin_comment_title_input"),
         )
-        if (currentTitle != type.arabicName || isModified) {
+        if (currentTitle != defaultTitle || isModified) {
           TextButton(
             onClick = onResetDefault,
             modifier = Modifier.heightIn(min = 40.dp).testTag("builtin_comment_reset_button"),
           ) {
-            Text("استعادة الاسم الافتراضي (${type.arabicName})")
+            Text(strings.format("Restore default name (%1\$s)", defaultTitle))
           }
         }
       }
@@ -299,7 +303,7 @@ fun EditBuiltInCommentTitleDialog(
         enabled = titleText.trim().isNotEmpty(),
         modifier = Modifier.heightIn(min = 48.dp).testTag("builtin_comment_save_button"),
       ) {
-        Text("حفظ الاسم")
+        Text(strings["Save name"])
       }
     },
     dismissButton = {
@@ -307,7 +311,7 @@ fun EditBuiltInCommentTitleDialog(
         onClick = onDismiss,
         modifier = Modifier.heightIn(min = 48.dp),
       ) {
-        Text("إلغاء")
+        Text(strings["Cancel"])
       }
     },
   )
@@ -327,6 +331,7 @@ fun CustomCommentsManagerSheet(
 ) {
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
   val ext = LocalPilingColors.current
+  val strings = LocalAppStrings.current
   var editingBuiltIn by remember { mutableStateOf<NoteType?>(null) }
 
   ModalBottomSheet(
@@ -342,12 +347,11 @@ fun CustomCommentsManagerSheet(
           .padding(horizontal = 16.dp)
           .padding(bottom = 16.dp)
     ) {
-      Text("إدارة وتعديل الكومنتات", style = MaterialTheme.typography.titleLarge)
-      Text(
-        "عدّل أسماء الكومنتات الحالية أو أضف كومنتات جديدة تظهر في محرر النقاط، وضع القلم، الفلتر، لوحة التحكم والتقارير.",
-        style = MaterialTheme.typography.bodySmall,
-        color = ext.mutedText,
-        modifier = Modifier.padding(bottom = 12.dp),
+      SheetHeader(
+        icon = Icons.Default.Edit,
+        title = strings["Manage comments"],
+        subtitle =
+          strings["Rename existing comments or add new ones for the point editor, pen mode, filters, dashboard, and reports."],
       )
 
       Button(
@@ -357,7 +361,7 @@ fun CustomCommentsManagerSheet(
       ) {
         Icon(Icons.Default.Add, contentDescription = null)
         Spacer(Modifier.width(6.dp))
-        Text("إضافة كومنت جديد")
+        Text(strings["Add new comment"])
       }
 
       Spacer(Modifier.height(14.dp))
@@ -368,7 +372,7 @@ fun CustomCommentsManagerSheet(
         modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
       ) {
         Text(
-          text = "عناوين الكومنتات الحالية (${NoteType.selectable.size})",
+          text = strings.format("Current comment titles (%1\$d)", NoteType.selectable.size),
           style = MaterialTheme.typography.labelLarge,
           fontWeight = FontWeight.ExtraBold,
         )
@@ -377,14 +381,17 @@ fun CustomCommentsManagerSheet(
             onClick = onResetBuiltInTitles,
             modifier = Modifier.heightIn(min = 36.dp).testTag("reset_all_builtin_titles_button"),
           ) {
-            Text("استعادة الافتراضي")
+            Text(strings["Restore defaults"])
           }
         }
       }
 
       NoteType.selectable.forEach { t ->
-        val currentTitle = t.displayName(noteTypeTitles)
-        val isRenamed = currentTitle != t.arabicName
+        val defaultTitle = t.displayName(language = strings.language)
+        val storedTitle = noteTypeTitles[t.key]?.trim().orEmpty()
+        val isRenamed =
+          storedTitle.isNotEmpty() && storedTitle != t.arabicName && storedTitle != t.englishName
+        val currentTitle = if (isRenamed) t.displayName(noteTypeTitles, strings.language) else defaultTitle
         Surface(
           shape = RoundedCornerShape(14.dp),
           color = MaterialTheme.colorScheme.background,
@@ -408,7 +415,9 @@ fun CustomCommentsManagerSheet(
                 overflow = TextOverflow.Ellipsis,
               )
               Text(
-                text = if (isRenamed) "الافتراضي: ${t.arabicName}" else t.englishName,
+                text =
+                  if (isRenamed) strings.format("Default: %1\$s", defaultTitle)
+                  else strings["Built-in comment"],
                 style = MaterialTheme.typography.bodySmall,
                 color = ext.mutedText,
                 maxLines = 1,
@@ -421,7 +430,7 @@ fun CustomCommentsManagerSheet(
             ) {
               Icon(
                 imageVector = Icons.Default.Edit,
-                contentDescription = "تعديل اسم $currentTitle",
+                contentDescription = strings.format("Edit name %1\$s", currentTitle),
                 tint = MaterialTheme.colorScheme.primary,
               )
             }
@@ -432,7 +441,7 @@ fun CustomCommentsManagerSheet(
       Spacer(Modifier.height(10.dp))
 
       Text(
-        text = "الكومنتات المخصصة (${customTypes.size})",
+        text = strings.format("Custom comments (%1\$d)", customTypes.size),
         style = MaterialTheme.typography.labelLarge,
         fontWeight = FontWeight.ExtraBold,
         modifier = Modifier.padding(bottom = 6.dp),
@@ -446,7 +455,8 @@ fun CustomCommentsManagerSheet(
           modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
         ) {
           Text(
-            text = "لا توجد كومنتات مخصصة بعد. اضغط «إضافة كومنت جديد» لإنشاء أول كومنت.",
+            text =
+              strings["No custom comments yet. Tap \"Add new comment\" to create the first one."],
             style = MaterialTheme.typography.bodyMedium,
             color = ext.mutedText,
             modifier = Modifier.padding(16.dp),
@@ -490,7 +500,7 @@ fun CustomCommentsManagerSheet(
               ) {
                 Icon(
                   imageVector = Icons.Default.Edit,
-                  contentDescription = "تعديل ${ct.name}",
+                  contentDescription = strings.format("Edit %1\$s", ct.name),
                   tint = MaterialTheme.colorScheme.primary,
                 )
               }
@@ -500,7 +510,7 @@ fun CustomCommentsManagerSheet(
               ) {
                 Icon(
                   imageVector = Icons.Default.Delete,
-                  contentDescription = "حذف ${ct.name}",
+                  contentDescription = strings.format("Delete %1\$s", ct.name),
                   tint = StatusBadRed,
                 )
               }
@@ -515,15 +525,21 @@ fun CustomCommentsManagerSheet(
         shape = RoundedCornerShape(14.dp),
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
       ) {
-        Text("إغلاق")
+        Text(strings["Close"])
       }
     }
   }
 
   editingBuiltIn?.let { type ->
+    val storedTitle = noteTypeTitles[type.key]?.trim().orEmpty()
+    val usesDefaultTitle =
+      storedTitle.isEmpty() || storedTitle == type.arabicName || storedTitle == type.englishName
+    val currentTitle =
+      if (usesDefaultTitle) type.displayName(language = strings.language)
+      else type.displayName(noteTypeTitles, strings.language)
     EditBuiltInCommentTitleDialog(
       type = type,
-      currentTitle = type.displayName(noteTypeTitles),
+      currentTitle = currentTitle,
       onConfirm = { newTitle ->
         onEditBuiltInTitle(type, newTitle)
         editingBuiltIn = null

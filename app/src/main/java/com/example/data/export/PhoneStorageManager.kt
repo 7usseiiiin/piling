@@ -14,6 +14,7 @@ import android.provider.MediaStore
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.example.data.local.SavedFileEntity
+import com.example.ui.theme.stringsFor
 import java.io.File
 import java.io.FileOutputStream
 
@@ -27,6 +28,12 @@ data class StoredFileResult(
 class PhoneStorageManager(private val context: Context) {
   private fun exportsDir(): File = File(context.filesDir, "exports").apply { mkdirs() }
   private fun cacheReportsDir(): File = File(context.cacheDir, "reports").apply { mkdirs() }
+
+  private fun sanitizeFileName(raw: String): String {
+    val cleaned =
+      raw.replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_").trim().trim('.').replace(Regex("\\s+"), " ")
+    return if (cleaned.isBlank()) "file" else cleaned.take(120)
+  }
 
   fun hasLegacyWritePermission(): Boolean {
     return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -53,12 +60,13 @@ class PhoneStorageManager(private val context: Context) {
     }
   }
 
-  fun getFolderDisplayName(treeUriString: String): String {
+  fun getFolderDisplayName(treeUriString: String, language: String = "ar"): String {
     if (treeUriString.isBlank()) return "Downloads/PilingNotes"
-    val uri = runCatching { Uri.parse(treeUriString) }.getOrNull() ?: return "مجلد الهاتف"
+    val fallback = stringsFor(language)["Phone folder"]
+    val uri = runCatching { Uri.parse(treeUriString) }.getOrNull() ?: return fallback
     val docId = runCatching { DocumentsContract.getTreeDocumentId(uri) }.getOrNull().orEmpty()
     val clean = docId.substringAfter(':', docId).trim('/')
-    return if (clean.isNotBlank()) clean else (uri.lastPathSegment ?: "مجلد الهاتف")
+    return if (clean.isNotBlank()) clean else fallback
   }
 
   fun saveBytesToPhoneStorage(
@@ -73,7 +81,8 @@ class PhoneStorageManager(private val context: Context) {
     overwriteExisting: Boolean = false,
   ): StoredFileResult {
     // 1. Save a durable copy inside app private exports folder for instant offline access & sharing
-    val internalFile = File(exportsDir(), fileName)
+    val safeName = sanitizeFileName(fileName)
+    val internalFile = File(exportsDir(), safeName)
     FileOutputStream(internalFile).use { it.write(bytes) }
     val providerUri =
       FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", internalFile)
@@ -84,7 +93,7 @@ class PhoneStorageManager(private val context: Context) {
 
     // 2. Write into user-granted phone folder (via SAF OpenDocumentTree) if permission is granted
     if (treeUriString.isNotBlank() && hasPersistedFolderPermission(treeUriString)) {
-      writeToTreeFolder(treeUriString, fileName, mimeType, bytes)?.let { treeFileUri ->
+      writeToTreeFolder(treeUriString, safeName, mimeType, bytes)?.let { treeFileUri ->
         publicUriString = treeFileUri.toString()
         savedTree = true
       }
@@ -94,9 +103,9 @@ class PhoneStorageManager(private val context: Context) {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
       val mediaUri =
         if (mimeType.startsWith("image/")) {
-          writeToMediaStoreImages(bytes, fileName, mimeType)
+          writeToMediaStoreImages(bytes, safeName, mimeType)
         } else {
-          writeToMediaStoreDownloads(bytes, fileName, mimeType, overwriteExisting)
+          writeToMediaStoreDownloads(bytes, safeName, mimeType, overwriteExisting)
         }
       mediaUri?.let {
         if (!savedTree) publicUriString = it.toString()
@@ -106,7 +115,7 @@ class PhoneStorageManager(private val context: Context) {
       val dirName =
         if (mimeType.startsWith("image/")) Environment.DIRECTORY_PICTURES
         else Environment.DIRECTORY_DOWNLOADS
-      writeToLegacyPublicDir(bytes, fileName, dirName)?.let { fileUri ->
+      writeToLegacyPublicDir(bytes, safeName, dirName)?.let { fileUri ->
         if (!savedTree) publicUriString = fileUri.toString()
         savedDownloads = true
       }
@@ -115,7 +124,7 @@ class PhoneStorageManager(private val context: Context) {
     val entity =
       SavedFileEntity(
         title = title,
-        fileName = fileName,
+        fileName = safeName,
         fileType = fileType,
         block = block,
         row = row,
@@ -138,12 +147,13 @@ class PhoneStorageManager(private val context: Context) {
     row: Int,
     treeUriString: String,
     formattedTime: String,
+    language: String = "ar",
   ): StoredFileResult {
     return saveBytesToPhoneStorage(
       bytes = bytes,
       fileName = "PilingNotes_AutoBackup.json",
       mimeType = "application/json",
-      title = "نسخة تلقائية ($formattedTime)",
+      title = stringsFor(language).format("Automatic backup (%s)", formattedTime),
       fileType = "AUTO_BACKUP",
       block = block,
       row = row,
@@ -188,21 +198,45 @@ class PhoneStorageManager(private val context: Context) {
       }
 
       if (existingDocUri != null) {
-        val wrote =
+        val wroteWt =
           runCatching {
             resolver.openOutputStream(existingDocUri!!, "wt")?.use { out -> out.write(bytes) }
-              ?: resolver.openOutputStream(existingDocUri!!, "w")?.use { out -> out.write(bytes) }
+              ?: error("no stream")
           }.isSuccess
+        val wrote =
+          wroteWt ||
+            runCatching {
+              resolver.openOutputStream(existingDocUri!!, "w")?.use { out -> out.write(bytes) }
+                ?: error("no stream")
+            }.isSuccess
         if (wrote) return@runCatching existingDocUri
-        runCatching { DocumentsContract.deleteDocument(resolver, existingDocUri!!) }
       }
 
+      val newName =
+        if (existingDocUri != null) {
+          val stem = fileName.substringBeforeLast('.', fileName)
+          val ext = fileName.substringAfterLast('.', "")
+          if (ext.isEmpty()) "${stem}_${System.currentTimeMillis()}"
+          else "${stem}_${System.currentTimeMillis()}.$ext"
+        } else {
+          fileName
+        }
       val createdUri =
-        DocumentsContract.createDocument(resolver, parentDocUri, mimeType, fileName)
+        DocumentsContract.createDocument(resolver, parentDocUri, mimeType, newName)
           ?: return@runCatching null
-      resolver.openOutputStream(createdUri, "wt")?.use { out -> out.write(bytes) }
-        ?: resolver.openOutputStream(createdUri)?.use { out -> out.write(bytes) }
-        ?: return@runCatching null
+      val createdOk =
+        runCatching {
+          resolver.openOutputStream(createdUri, "wt")?.use { out -> out.write(bytes) }
+            ?: error("no stream")
+        }.isSuccess ||
+          runCatching {
+            resolver.openOutputStream(createdUri)?.use { out -> out.write(bytes) }
+              ?: error("no stream")
+          }.isSuccess
+      if (!createdOk) {
+        runCatching { DocumentsContract.deleteDocument(resolver, createdUri) }
+        return@runCatching null
+      }
       createdUri
     }.getOrNull()
   }
@@ -216,8 +250,30 @@ class PhoneStorageManager(private val context: Context) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
     return runCatching {
       val resolver = context.contentResolver
+      val values =
+        ContentValues().apply {
+          put(MediaStore.Downloads.DISPLAY_NAME, fileName)
+          put(MediaStore.Downloads.MIME_TYPE, mimeType)
+          put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/PilingNotes")
+          put(MediaStore.Downloads.IS_PENDING, 1)
+        }
+      val itemUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+        ?: return@runCatching null
+      val wrote =
+        runCatching {
+          resolver.openOutputStream(itemUri)?.use { out -> out.write(bytes) } ?: error("no stream")
+        }.isSuccess
+      if (!wrote) {
+        runCatching { resolver.delete(itemUri, null, null) }
+        return@runCatching null
+      }
+      values.clear()
+      values.put(MediaStore.Downloads.IS_PENDING, 0)
+      resolver.update(itemUri, values, null, null)
+
       if (overwriteExisting) {
-        // Delete previous app-owned auto-backup row so Downloads stays clean
+        // Remove older auto-backup rows only after the new one is safely written
+        val newId = runCatching { ContentUris.parseId(itemUri) }.getOrDefault(-1L)
         runCatching {
           resolver.query(
             MediaStore.Downloads.EXTERNAL_CONTENT_URI,
@@ -229,27 +285,13 @@ class PhoneStorageManager(private val context: Context) {
             val idCol = cursor.getColumnIndexOrThrow(MediaStore.Downloads._ID)
             while (cursor.moveToNext()) {
               val id = cursor.getLong(idCol)
-              val existing = ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, id)
-              runCatching { resolver.delete(existing, null, null) }
+              if (id == newId) continue
+              val old = ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, id)
+              runCatching { resolver.delete(old, null, null) }
             }
           }
         }
       }
-
-      val values =
-        ContentValues().apply {
-          put(MediaStore.Downloads.DISPLAY_NAME, fileName)
-          put(MediaStore.Downloads.MIME_TYPE, mimeType)
-          put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/PilingNotes")
-          put(MediaStore.Downloads.IS_PENDING, 1)
-        }
-      val itemUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-        ?: return@runCatching null
-      resolver.openOutputStream(itemUri)?.use { out -> out.write(bytes) }
-        ?: return@runCatching null
-      values.clear()
-      values.put(MediaStore.Downloads.IS_PENDING, 0)
-      resolver.update(itemUri, values, null, null)
       itemUri
     }.getOrNull()
   }
@@ -271,8 +313,14 @@ class PhoneStorageManager(private val context: Context) {
         }
       val itemUri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
         ?: return@runCatching null
-      resolver.openOutputStream(itemUri)?.use { out -> out.write(bytes) }
-        ?: return@runCatching null
+      val wrote =
+        runCatching {
+          resolver.openOutputStream(itemUri)?.use { out -> out.write(bytes) } ?: error("no stream")
+        }.isSuccess
+      if (!wrote) {
+        runCatching { resolver.delete(itemUri, null, null) }
+        return@runCatching null
+      }
       values.clear()
       values.put(MediaStore.Images.Media.IS_PENDING, 0)
       resolver.update(itemUri, values, null, null)
@@ -287,18 +335,18 @@ class PhoneStorageManager(private val context: Context) {
       val appDir = File(baseDir, "PilingNotes").apply { mkdirs() }
       val target = File(appDir, fileName)
       FileOutputStream(target).use { it.write(bytes) }
-      Uri.fromFile(target)
+      FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", target)
     }.getOrNull()
   }
 
   fun writeBytesToSafUri(uri: Uri, bytes: ByteArray) {
     context.contentResolver.openOutputStream(uri)?.use { out -> out.write(bytes) }
-      ?: throw IllegalStateException("تعذر فتح مسار الحفظ المختار")
+      ?: throw IllegalStateException("Unable to open the selected save path")
   }
 
   fun readBytesFromUri(uri: Uri): ByteArray {
     return context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-      ?: throw IllegalStateException("تعذر قراءة الملف المختار")
+      ?: throw IllegalStateException("Unable to read the selected file")
   }
 
   fun writeTempShareFile(bytes: ByteArray, fileName: String): Uri {

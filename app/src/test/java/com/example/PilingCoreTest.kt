@@ -5,6 +5,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -17,6 +20,9 @@ import com.example.data.export.SlopeSpreadsheetCodec
 import com.example.data.local.ActualSlopeEntity
 import com.example.data.local.PileCellEntity
 import com.example.data.local.PilingSerializer
+import com.example.data.local.completedProjectsTodayCount
+import com.example.data.local.visibleBlockCommentCounts
+import com.example.domain.model.AppSettings
 import com.example.domain.model.AugerNote
 import com.example.domain.model.DistMoveNote
 import com.example.domain.model.DistStatus
@@ -30,6 +36,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -108,6 +115,440 @@ class PilingCoreTest {
   }
 
   @Test
+  fun serializer_visibleExteriorLinesRoundTripPreservesSubsetsAndEmptySet() {
+    val subsetJson =
+      PilingSerializer.encodeBackupJson(
+        activeBlock = "B1",
+        activeRow = 1,
+        cells = emptyList(),
+        limits = emptyMap(),
+        actualSlopes = emptyList(),
+        importedSlopes = emptyList(),
+        visibleExteriorLines = setOf(1, 3),
+      )
+    assertEquals(setOf(1, 3), PilingSerializer.decodeBackupJson(subsetJson).visibleExteriorLines)
+
+    val emptyJson =
+      PilingSerializer.encodeBackupJson(
+        activeBlock = "B1",
+        activeRow = 1,
+        cells = emptyList(),
+        limits = emptyMap(),
+        actualSlopes = emptyList(),
+        importedSlopes = emptyList(),
+        visibleExteriorLines = emptySet(),
+      )
+    assertEquals(emptySet<Int>(), PilingSerializer.decodeBackupJson(emptyJson).visibleExteriorLines)
+  }
+
+  @Test
+  fun serializer_legacyExteriorFlagMigratesAndNewSetTakesPrecedence() {
+    val legacyHidden =
+      PilingSerializer.decodeBackupJson(
+        """{"app":"piling-notes","data":{},"includeExteriorLines":false}"""
+      )
+    assertEquals(emptySet<Int>(), legacyHidden.visibleExteriorLines)
+
+    val legacyVisible =
+      PilingSerializer.decodeBackupJson(
+        """{"app":"piling-notes","data":{},"includeExteriorLines":true}"""
+      )
+    assertEquals(PilingConstants.ALL_EXTERIOR_LINES, legacyVisible.visibleExteriorLines)
+
+    val explicitEmpty =
+      PilingSerializer.decodeBackupJson(
+        """{"app":"piling-notes","data":{},"includeExteriorLines":true,"visibleExteriorLines":[]}"""
+      )
+    assertEquals(emptySet<Int>(), explicitEmpty.visibleExteriorLines)
+  }
+
+  @Test
+  fun exteriorLineVisibilityPreference_persistsSubsetAndEmptySet() = runTest {
+    val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+    val store = com.example.data.local.PreferencesStore(context)
+    try {
+      store.setVisibleExteriorLines(setOf(2))
+      assertEquals(setOf(2), store.settingsFlow.first().visibleExteriorLines)
+      store.setVisibleExteriorLines(emptySet())
+      assertEquals(emptySet<Int>(), store.settingsFlow.first().visibleExteriorLines)
+    } finally {
+      store.setVisibleExteriorLines(PilingConstants.ALL_EXTERIOR_LINES)
+    }
+  }
+
+  @Test
+  fun serializer_tJointLinesRoundTripPreservesSubsetEmptyAndLegacyCompatibility() {
+    val subsetJson =
+      PilingSerializer.encodeBackupJson(
+        activeBlock = "B1",
+        activeRow = 1,
+        cells = emptyList(),
+        limits = emptyMap(),
+        actualSlopes = emptyList(),
+        importedSlopes = emptyList(),
+        tJointLines = setOf(54, 2, 0, 55),
+      )
+    assertEquals(setOf(2, 54), PilingSerializer.decodeBackupJson(subsetJson).tJointLines)
+
+    val emptyJson =
+      PilingSerializer.encodeBackupJson(
+        activeBlock = "B1",
+        activeRow = 1,
+        cells = emptyList(),
+        limits = emptyMap(),
+        actualSlopes = emptyList(),
+        importedSlopes = emptyList(),
+        tJointLines = emptySet(),
+      )
+    assertEquals(emptySet<Int>(), PilingSerializer.decodeBackupJson(emptyJson).tJointLines)
+    org.junit.Assert.assertNull(
+      PilingSerializer.decodeBackupJson("""{"app":"piling-notes","data":{}}""").tJointLines
+    )
+    assertEquals(
+      setOf(2),
+      PilingSerializer.decodeBackupJson(
+        """{"app":"piling-notes","data":{},"tJointLines":[0,2,55,"bad"]}"""
+      ).tJointLines,
+    )
+  }
+
+  @Test
+  fun tJointLinePreference_filtersInvalidLinesAndPersistsSubsetAndEmptySet() = runTest {
+    val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+    val store = com.example.data.local.PreferencesStore(context)
+    try {
+      store.setTJointLines(setOf(1, 54, 0, 55, -2))
+      assertEquals(setOf(1, 54), store.settingsFlow.first().tJointLines)
+      store.setTJointLines(emptySet())
+      assertEquals(emptySet<Int>(), store.settingsFlow.first().tJointLines)
+    } finally {
+      store.setTJointLines(emptySet())
+    }
+  }
+
+  @Test
+  fun textReport_tJointLinesAreListedFilteredAndCountAsReportContent() {
+    val report =
+      PilingMath.buildTextReport(
+        block = "B1",
+        row = 1,
+        rowCells = emptyMap(),
+        rowActualSlopes = emptyMap(),
+        linePrefix = "C",
+        visibleExteriorLines = setOf(2),
+        tJointLines = setOf(54, 2, 1, 0, 55),
+        language = "en",
+      )
+
+    assertTrue(report.contains("*T-Jointing lines* (2)"))
+    assertTrue(report.contains("C2 · C54"))
+    assertFalse(report.contains("C1"))
+    assertFalse(report.contains("No comments are recorded in this scope."))
+  }
+
+  @Test
+  fun textReport_hiddenExteriorLinesExcludeCommentsSlopesAndImplicitHandover() {
+    val cells =
+      mapOf(
+        com.example.domain.model.PointCoord(1, 1) to
+          PileNotes(auger = AugerNote(sg = "y", note = "HIDDEN_T1_NOTE")),
+        com.example.domain.model.PointCoord(1, 6) to
+          PileNotes(lineDist = LineDistMeasurement(to = 7, v = "5.45")),
+        com.example.domain.model.PointCoord(1, 7) to
+          PileNotes(lineDist = LineDistMeasurement(to = 8, v = "5.46")),
+        com.example.domain.model.PointCoord(2, 1) to
+          PileNotes(auger = AugerNote(sg = "y", note = "VISIBLE_T2_NOTE")),
+      )
+    val actuals =
+      mapOf(
+        1 to com.example.domain.model.CenterSlopeActual(v = "77.77", rel = "same"),
+        2 to com.example.domain.model.CenterSlopeActual(v = "88.50", rel = "opp"),
+      )
+    val fixed =
+      com.example.domain.model.SlopeRowData(
+        values = List(PilingConstants.LINES) { index -> if (index == 0) 77.0 else null },
+        directions = "N".repeat(PilingConstants.LINES),
+      )
+
+    val report =
+      PilingMath.buildTextReport(
+        block = "B1",
+        row = 1,
+        rowCells = cells,
+        rowActualSlopes = actuals,
+        fixedSlopeRow = fixed,
+        linePrefix = "T",
+        language = "en",
+        visibleExteriorLines = setOf(2),
+      )
+
+    assertFalse(report.contains("T1"))
+    assertFalse(report.contains("HIDDEN_T1_NOTE"))
+    assertFalse(report.contains("77.77"))
+    assertFalse(report.contains("Ready for Handover (Auto)"))
+    assertTrue(report.contains("T2"))
+    assertTrue(report.contains("VISIBLE_T2_NOTE"))
+    assertTrue(report.contains("88.50"))
+    assertEquals(4, cells.size)
+  }
+
+  @Test
+  fun dashboardMetrics_hiddenExteriorLinesAreExcludedFromCounts() {
+    val cells =
+      mapOf(
+        com.example.domain.model.PointCoord(1, 1) to PileNotes(auger = AugerNote(sg = "y")),
+        com.example.domain.model.PointCoord(4, 1) to PileNotes(auger = AugerNote(sg = "y")),
+      )
+
+    val hiddenExterior = PilingMath.computeBlockDashboardMetrics(mapOf(1 to cells), emptyMap(), emptySet())
+    assertEquals(51, hiddenExterior.rowSummaries.first { it.row == 1 }.totalLines)
+    assertEquals(1, hiddenExterior.incompletePilesCount)
+    assertEquals(1, hiddenExterior.countsByType[com.example.domain.model.NoteType.AUGER])
+
+    val visibleFirst = PilingMath.computeBlockDashboardMetrics(mapOf(1 to cells), emptyMap(), setOf(1))
+    assertEquals(52, visibleFirst.rowSummaries.first { it.row == 1 }.totalLines)
+    assertEquals(2, visibleFirst.incompletePilesCount)
+    assertEquals(2, visibleFirst.countsByType[com.example.domain.model.NoteType.AUGER])
+    assertEquals(2, cells.size)
+  }
+
+  @Test
+  fun serializer_legacyDefaultLabelsDoNotForceArabicInEnglishMode() {
+    val appearance =
+      PilingSerializer.decodeAppearance(
+        """{"dashboardTitle":"لوحة التحكم","rowScreenTitle":"شبكة الحفر","fixedSlopeLabel":"ثابت","actualSlopeLabel":"فعلي"}"""
+      )
+    assertEquals("", appearance.dashboardTitle)
+    assertEquals("", appearance.rowScreenTitle)
+    assertEquals("", appearance.fixedSlopeLabel)
+    assertEquals("", appearance.actualSlopeLabel)
+
+    val englishDefaults =
+      PilingSerializer.decodeAppearance(
+        """{"dashboardTitle":"Dashboard","rowScreenTitle":"Drilling grid","fixedSlopeLabel":"Fixed","actualSlopeLabel":"Actual"}"""
+      )
+    assertEquals("", englishDefaults.dashboardTitle)
+    assertEquals("", englishDefaults.rowScreenTitle)
+    assertEquals("", englishDefaults.fixedSlopeLabel)
+    assertEquals("", englishDefaults.actualSlopeLabel)
+
+    val customTypes =
+      PilingSerializer.decodeCustomCommentTypes(
+        """[{"id":"c1","name":"Checklist","placeholder":"ملاحظة (اختياري)"},{"id":"c2","name":"Safety","placeholder":"Enter details"},{"id":"c3","name":"Review","placeholder":"Note (optional)"}]"""
+      )
+    assertEquals("", customTypes.first { it.id == "c1" }.placeholder)
+    assertEquals("Enter details", customTypes.first { it.id == "c2" }.placeholder)
+    assertEquals("", customTypes.first { it.id == "c3" }.placeholder)
+
+    val roundTrip = PilingSerializer.decodeAppearance(PilingSerializer.encodeAppearance(appearance))
+    assertEquals("", roundTrip.dashboardTitle)
+    assertEquals("", roundTrip.fixedSlopeLabel)
+  }
+
+  @Test
+  fun languagePreference_persistsBothDirections() = runTest {
+    val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+    val store = com.example.data.local.PreferencesStore(context)
+    store.setLanguage("en")
+    assertEquals("en", store.settingsFlow.first().language)
+    store.setLanguage("ar")
+    assertEquals("ar", store.settingsFlow.first().language)
+  }
+
+  @Test
+  fun builtInLabelsAndDirectionsFollowSelectedLanguage() {
+    val auger = com.example.domain.model.NoteType.AUGER
+    assertEquals("Auger Drilling", auger.displayName(language = "en"))
+    assertEquals("حفر أوجر", auger.displayName(language = "ar"))
+    assertEquals("Custom auger", auger.displayName(mapOf(auger.key to "Custom auger"), language = "en"))
+    assertEquals("Auger Drilling", auger.displayName(mapOf(auger.key to "حفر أوجر"), language = "en"))
+    assertEquals("حفر أوجر", auger.displayName(mapOf(auger.key to "Auger Drilling"), language = "ar"))
+    assertEquals("North", com.example.domain.model.SiteDirections().dirLabel("N", language = "en"))
+    assertEquals("شمال", com.example.domain.model.SiteDirections().dirLabel("N", language = "ar"))
+    com.example.domain.model.ReportMode.entries.forEach { mode ->
+      assertFalse(mode.label("en").any { it in '\u0600'..'\u06FF' })
+      assertTrue(mode.label("ar").any { it in '\u0600'..'\u06FF' })
+    }
+  }
+
+  @Test
+  fun instructionTitles_useDirectImperativeCommandsForEveryCommentType() {
+    val expected =
+      mapOf(
+        com.example.domain.model.NoteType.DTH to "احفر باستخدام DTH",
+        com.example.domain.model.NoteType.AUGER to "احفر بالمثقاب",
+        com.example.domain.model.NoteType.SIGN to "وقّع البايل",
+        com.example.domain.model.NoteType.ALIGNMENT to "اضبط المحاذاة",
+        com.example.domain.model.NoteType.LEVEL to "اضبط المستوى",
+        com.example.domain.model.NoteType.READY to "جهّز البايل للخرسانة",
+        com.example.domain.model.NoteType.DIST to "حرّك البايل (وفق المسافة)",
+        com.example.domain.model.NoteType.HANDOVER to "جهّز البايل للتسليم",
+      )
+    expected.forEach { (type, title) ->
+      val notes = if (type == com.example.domain.model.NoteType.DIST) PileNotes(dist = DistMoveNote(v = "2")) else PileNotes()
+      assertEquals(title, PilingMath.instructionTitleAr(type, notes, language = "ar"))
+    }
+    assertEquals(
+      "احفر لأسفل باستخدام DTH",
+      PilingMath.instructionTitleAr(
+        com.example.domain.model.NoteType.DTH,
+        PileNotes(dth = com.example.domain.model.DthNote(mode = "down")),
+      ),
+    )
+    assertEquals(
+      "حرّك البايل (الحفر بطريقة DTH)",
+      PilingMath.instructionTitleAr(
+        com.example.domain.model.NoteType.DTH,
+        PileNotes(dth = com.example.domain.model.DthNote(mode = "shift")),
+      ),
+    )
+  }
+
+  @Test
+  fun uiTranslationCatalog_coversCoreScreensAndReportControls() {
+    val keys =
+      listOf(
+        "Notes options",
+        "Close point editor?",
+        "Apply to %1\$d points",
+        "Invalid movement value",
+        "A4 preview · All pages (%1\$d)",
+        "Set site directions",
+        "Save non-conformance report PDF",
+        "Distance (m)",
+        "Move amount (cm - optional)",
+        "Note (optional)",
+        "Value (cm)",
+        "Ready for handover status",
+      )
+    val arabic = com.example.ui.theme.stringsFor("ar")
+    val english = com.example.ui.theme.stringsFor("en")
+    assertEquals("جهّز البايل للتسليم", arabic["Ready for handover"])
+    assertEquals("جاهز للتسليم", arabic["Ready for handover status"])
+    keys.forEach { key ->
+      val translation = arabic[key]
+      assertTrue("$key must have an Arabic UI translation", translation.any { it in '\u0600'..'\u06FF' })
+      assertEquals(key, english[key])
+    }
+  }
+
+  @Test
+  fun legacyDefaultLabelsAndPlaceholdersRemainLanguageNeutral() {
+    val appearance =
+      com.example.domain.model.ReportAppearanceConfig(
+        dashboardTitle = "Dashboard",
+        rowScreenTitle = "Drilling grid",
+        fixedSlopeLabel = "Fixed",
+        actualSlopeLabel = "Actual",
+      )
+    assertEquals("Dashboard", appearance.dashboardTitle(language = "en"))
+    assertEquals("لوحة التحكم", appearance.dashboardTitle(language = "ar"))
+    assertEquals("Drilling grid", appearance.rowScreenTitle(language = "en"))
+    assertEquals("شبكة الحفر", appearance.rowScreenTitle(language = "ar"))
+    assertEquals("Fixed", appearance.fixedSlopeLabel(language = "en"))
+    assertEquals("ثابت", appearance.fixedSlopeLabel(language = "ar"))
+    assertEquals("Actual", appearance.actualSlopeLabel(language = "en"))
+    assertEquals("فعلي", appearance.actualSlopeLabel(language = "ar"))
+
+    listOf("", "ملاحظة (اختياري)", "Note (optional)").forEach { value ->
+      val comment = com.example.domain.model.CustomCommentType(id = "c1", name = "Review", placeholder = value)
+      assertEquals("Note (optional)", comment.placeholder(language = "en"))
+      assertEquals("ملاحظة (اختياري)", comment.placeholder(language = "ar"))
+    }
+    val custom = com.example.domain.model.CustomCommentType(id = "c2", name = "Review", placeholder = "Enter details")
+    assertEquals("Enter details", custom.placeholder(language = "en"))
+    assertEquals("Enter details", custom.placeholder(language = "ar"))
+
+    val decodedTitles =
+      PilingSerializer.decodeNoteTypeTitles(
+        """{"auger":"Auger Drilling","dth":"حفر DTH","level":"Custom level"}"""
+      )
+    assertEquals(mapOf("level" to "Custom level"), decodedTitles)
+    val encodedTitles =
+      PilingSerializer.decodeNoteTypeTitles(
+        PilingSerializer.encodeNoteTypeTitles(
+          mapOf("auger" to "حفر أوجر", "dth" to "DTH Drilling", "level" to "Custom level")
+        )
+      )
+    assertEquals(mapOf("level" to "Custom level"), encodedTitles)
+  }
+
+  @Test
+  fun textReportsAndInstructionsSwitchLanguageWithoutTranslatingUserNotes() {
+    val cells =
+      mapOf(
+        com.example.domain.model.PointCoord(4, 2) to
+          PileNotes(auger = AugerNote(sg = "y", note = "Hard rock"), ready = ""),
+      )
+    val english =
+      PilingMath.buildTextReport(
+        block = "B12",
+        row = 1,
+        rowCells = cells,
+        rowActualSlopes = emptyMap(),
+        noteTypeTitles = mapOf("auger" to "حفر أوجر"),
+        language = "en",
+      )
+    val arabic =
+      PilingMath.buildTextReport(
+        block = "B12",
+        row = 1,
+        rowCells = cells,
+        rowActualSlopes = emptyMap(),
+        noteTypeTitles = mapOf("auger" to "Auger Drilling"),
+        language = "ar",
+      )
+    assertTrue(english.contains("Auger Drilling"))
+    assertTrue(english.contains("Ready for Concrete"))
+    assertTrue(english.contains("Hard rock"))
+    assertFalse(english.any { it in '\u0600'..'\u06FF' })
+    assertTrue(arabic.contains("حفر أوجر"))
+    assertTrue(arabic.contains("جاهز للخرسانة"))
+    assertTrue(arabic.contains("Hard rock"))
+    assertFalse(arabic.contains("Auger Drilling"))
+
+    val limits = (1 until PilingConstants.COLS).associateWith { DistanceLimit("5.40", "5.50") }
+    val gaps = (1 until PilingConstants.COLS).associateWith { "5.45" }
+    val instructions =
+      PilingMath.buildStructuredLineInstructions(
+        line = 4,
+        cells = emptyMap(),
+        gapInputs = gaps,
+        limits = limits,
+        actualSlope = null,
+        fixedSlopeRow = null,
+        language = "en",
+      )
+    assertTrue(instructions.isNotEmpty())
+    assertFalse((instructions.flatMap { it.items }.flatMap { listOf(it.title, it.detail) }).any { it.any { ch -> ch in '\u0600'..'\u06FF' } })
+    val instructionText =
+      PilingMath.formatLineInstructionsAsText(
+        block = "B12",
+        row = 1,
+        line = 4,
+        groups = instructions,
+        language = "en",
+      )
+    assertFalse(instructionText.any { it in '\u0600'..'\u06FF' })
+  }
+
+  @Test
+  fun slopeSpreadsheetTemplateFollowsSelectedLanguage() {
+    fun xml(language: String): String =
+      java.util.zip.ZipInputStream(java.io.ByteArrayInputStream(com.example.data.export.SlopeSpreadsheetCodec.createTemplateXlsxBytes(language = language)))
+        .use { zip ->
+          buildString {
+            while (true) {
+              val entry = zip.nextEntry ?: break
+              if (entry.name.endsWith(".xml")) append(zip.readBytes().toString(Charsets.UTF_8))
+            }
+          }
+        }
+    assertFalse(xml("en").any { it in '\u0600'..'\u06FF' })
+    assertTrue(xml("ar").any { it in '\u0600'..'\u06FF' })
+  }
+
+  @Test
   fun xlsxTemplate_roundTripsThroughSlopeImporter() {
     val xlsxBytes = SlopeSpreadsheetCodec.createTemplateXlsxBytes()
     val res = SlopeSpreadsheetCodec.importFromStream(xlsxBytes, "Slope_Template.xlsx", "B1", 1)
@@ -122,23 +563,23 @@ class PilingCoreTest {
   }
 
   @Test
-  fun scopedTextReport_includesAllRowsWhenScopeIsNull() {
+  fun scopedTextReport_keepsRowsSeparateWhenScopeIsSet() {
     val cellsByRow =
       mapOf(
         1 to mapOf(com.example.domain.model.PointCoord(1, 2) to PileNotes(ready = "")),
-        3 to mapOf(com.example.domain.model.PointCoord(5, 6) to PileNotes(handover = "OK")),
+        3 to mapOf(com.example.domain.model.PointCoord(5, 6) to PileNotes(customNotes = mapOf("c1" to "OK"))),
       )
     val report =
       PilingMath.buildScopedTextReport(
         block = "B12",
-        scopeRow = null,
+        scopeRow = 3,
         cellsByRow = cellsByRow,
         actualSlopesByRow = emptyMap(),
       )
     assertTrue(report.contains("Mechanical pilling self 4"))
-    assertTrue(report.contains("*B12*"))
-    assertTrue(report.contains("▫️ *R1*"))
-    assertTrue(report.contains("▫️ *R3*"))
+    assertTrue(report.contains("*B12 - R3*"))
+    assertTrue(!report.contains("▫️ *R1*"))
+    assertTrue(!report.contains("*C1*"))
     assertTrue(report.contains("• *C5* P6 (OK)"))
   }
 
@@ -263,11 +704,249 @@ class PilingCoreTest {
         )
       )
 
+      val reports = dao.observeReportSnapshots().first()
+      val cells = dao.observeAllCells().first()
       assertEquals(2, dao.observeTotalReportsCount().first())
-      assertEquals(2, dao.observeCompletedProjectsTodayCount(startOfToday).first())
+      assertEquals(2, completedProjectsTodayCount(reports, cells, AppSettings(), startOfToday))
+      assertEquals(
+        1,
+        completedProjectsTodayCount(
+          reports,
+          cells,
+          AppSettings(visibleExteriorLines = emptySet()),
+          startOfToday,
+        ),
+      )
     } finally {
       db.close()
     }
+  }
+
+  @Test
+  fun dashboardBlockCounts_ignoreCommentsOnHiddenExteriorLines() {
+    fun cell(block: String, line: Int) =
+      PileCellEntity(
+        id = "$block|1|$line|1",
+        block = block,
+        row = 1,
+        line = line,
+        col = 1,
+        notesJson = PilingSerializer.encodePileNotes(PileNotes(auger = AugerNote(sg = "y"))),
+        hasComment = true,
+        updatedAt = 1L,
+      )
+    val cells = listOf(cell("B1", 1), cell("B1", 4), cell("B2", 2))
+
+    assertEquals(
+      mapOf("B1" to 2, "B2" to 1),
+      visibleBlockCommentCounts(cells, AppSettings()),
+    )
+    assertEquals(
+      mapOf("B1" to 1),
+      visibleBlockCommentCounts(cells, AppSettings(visibleExteriorLines = setOf(3))),
+    )
+    assertEquals(
+      mapOf("B1" to 1),
+      visibleBlockCommentCounts(cells, AppSettings(visibleExteriorLines = emptySet())),
+    )
+    assertEquals(3, cells.size)
+  }
+
+  @Test
+  fun gridJumpIndex_usesFilteredLinePositionAndFixedHeaders() {
+    val visibleLines = listOf(2, 4, 5, 6)
+    assertEquals(3, com.example.ui.components.gridItemIndexForLine(4, visibleLines, hasInfoBanner = false))
+    assertEquals(4, com.example.ui.components.gridItemIndexForLine(4, visibleLines, hasInfoBanner = true))
+    assertEquals(null, com.example.ui.components.gridItemIndexForLine(1, visibleLines, hasInfoBanner = false))
+  }
+
+  @Test
+  @Config(qualifiers = "w360dp-h900dp-xhdpi")
+  fun tJointLinesSheet_togglesSelectsAllAndClears() {
+    var selected by androidx.compose.runtime.mutableStateOf(emptySet<Int>())
+    composeTestRule.setContent {
+      com.example.ui.theme.PilingNotesTheme(themeMode = "light", language = "en") {
+        com.example.ui.components.TJointLinesSheet(
+          linePrefix = "C",
+          tJointLines = selected,
+          onToggleLine = { line, checked ->
+            selected = if (checked) selected + line else selected - line
+          },
+          onSelectAll = { selected = (1..PilingConstants.LINES).toSet() },
+          onClearAll = { selected = emptySet() },
+          onDismiss = {},
+        )
+      }
+    }
+
+    composeTestRule.onNodeWithTag("t_joint_lines_sheet").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("t_joint_line_1_switch").performScrollTo().assertIsOff().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("t_joint_line_1_switch").assertIsOn()
+    assertEquals(setOf(1), selected)
+
+    composeTestRule.onNodeWithTag("select_all_t_joint_lines_button").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    assertEquals((1..PilingConstants.LINES).toSet(), selected)
+
+    composeTestRule.onNodeWithTag("clear_all_t_joint_lines_button").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    assertEquals(emptySet<Int>(), selected)
+    composeTestRule.onNodeWithTag("t_joint_line_1_switch").assertIsOff()
+  }
+
+  @Test
+  @Config(qualifiers = "w360dp-h900dp-xhdpi")
+  fun tJointLinesSheet_fits360dpDarkMode() = assertTJointLinesSheetFits("dark")
+
+  @Test
+  @Config(qualifiers = "w393dp-h900dp-xhdpi")
+  fun tJointLinesSheet_fits393dpLightMode() = assertTJointLinesSheetFits("light")
+
+  @Test
+  @Config(qualifiers = "w393dp-h900dp-xhdpi")
+  fun tJointLinesSheet_fits393dpDarkMode() = assertTJointLinesSheetFits("dark")
+
+  @Test
+  @Config(qualifiers = "w412dp-h900dp-xhdpi")
+  fun tJointLinesSheet_fits412dpLightMode() = assertTJointLinesSheetFits("light")
+
+  @Test
+  @Config(qualifiers = "w412dp-h900dp-xhdpi")
+  fun tJointLinesSheet_fits412dpDarkMode() = assertTJointLinesSheetFits("dark")
+
+  private fun assertTJointLinesSheetFits(themeMode: String) {
+    composeTestRule.setContent {
+      com.example.ui.theme.PilingNotesTheme(themeMode = themeMode, language = "ar") {
+        com.example.ui.components.TJointLinesSheet(
+          linePrefix = "C",
+          tJointLines = setOf(2, 54),
+          onToggleLine = { _, _ -> },
+          onSelectAll = {},
+          onClearAll = {},
+          onDismiss = {},
+        )
+      }
+    }
+
+    composeTestRule.onNodeWithTag("t_joint_lines_sheet").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("t_joint_line_1_switch").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("t_joint_line_54_switch").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("select_all_t_joint_lines_button").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("clear_all_t_joint_lines_button").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("t_joint_lines_done").performScrollTo().assertIsDisplayed()
+  }
+
+  @Test
+  @Config(qualifiers = "w360dp-h900dp-xhdpi")
+  fun gridBoard_marksOnlySelectedTJointLines() {
+    var themeMode by androidx.compose.runtime.mutableStateOf("light")
+    composeTestRule.setContent {
+      com.example.ui.theme.PilingNotesTheme(themeMode = themeMode, language = "en") {
+        com.example.ui.components.PilingGridBoard(
+          rowCells = emptyMap(),
+          rowActualSlopes = emptyMap(),
+          slopeRow = null,
+          linePrefix = "C",
+          tJointLines = setOf(2, 54),
+          activeFilter = null,
+          multiSelectMode = false,
+          selectedPoints = emptySet(),
+          penMode = false,
+          onDotClick = {},
+          onLineLabelClick = {},
+        )
+      }
+    }
+
+    listOf("light", "dark").forEach { mode ->
+      composeTestRule.runOnIdle { themeMode = mode }
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("piling_grid_list").performScrollToNode(hasTestTag("line_header_2"))
+      composeTestRule.onNodeWithTag("t_joint_badge_2", useUnmergedTree = true).assertIsDisplayed()
+      composeTestRule.onNodeWithTag("t_joint_badge_3", useUnmergedTree = true).assertDoesNotExist()
+      composeTestRule.onNodeWithTag("piling_grid_list").performScrollToNode(hasTestTag("line_header_54"))
+      composeTestRule.onNodeWithTag("t_joint_badge_54", useUnmergedTree = true).assertIsDisplayed()
+    }
+  }
+
+  @Test
+  fun matrixReport_hiddenOnlyFixedSlopesDoNotCreateBlankPages() {
+    val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+    val generator = com.example.data.export.PdfReportGenerator(context)
+    val fixed =
+      com.example.domain.model.SlopeRowData(
+        values = List(PilingConstants.LINES) { if (it == 0) 88.52 else null },
+        directions = "N".repeat(PilingConstants.LINES),
+      )
+
+    assertEquals(
+      null,
+      generator.generatePdfBytes(
+        mode = com.example.domain.model.ReportMode.MATRIX,
+        block = "B12",
+        row = 1,
+        rowCells = emptyMap(),
+        rowActualSlopes = emptyMap(),
+        fixedSlopeRow = fixed,
+        limits = emptyMap(),
+        visibleExteriorLines = emptySet(),
+      ),
+    )
+    assertEquals(
+      null,
+      generator.generateHighResPngBytes(
+        mode = com.example.domain.model.ReportMode.MATRIX,
+        block = "B12",
+        row = 1,
+        rowCells = emptyMap(),
+        rowActualSlopes = emptyMap(),
+        fixedSlopeRow = fixed,
+        limits = emptyMap(),
+        visibleExteriorLines = emptySet(),
+      ),
+    )
+  }
+
+  @Test
+  fun reportImages_tJointSelectionAloneCreatesContentInEveryVisualMode() {
+    val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+    val generator = com.example.data.export.PdfReportGenerator(context)
+    val modes =
+      listOf(
+        com.example.domain.model.ReportMode.LIST,
+        com.example.domain.model.ReportMode.MATRIX,
+        com.example.domain.model.ReportMode.DISTANCES,
+        com.example.domain.model.ReportMode.CIRCLES,
+        com.example.domain.model.ReportMode.SUMMARY,
+      )
+
+    modes.forEach { mode ->
+      val bytes =
+        generator.generateHighResPngBytes(
+          mode = mode,
+          block = "B12",
+          row = 1,
+          rowCells = emptyMap(),
+          rowActualSlopes = emptyMap(),
+          fixedSlopeRow = null,
+          limits = emptyMap(),
+          linePrefix = "C",
+          tJointLines = setOf(2),
+          language = "en",
+        )
+      assertNotNull("$mode should export T-jointing metadata", bytes)
+      assertTrue("$mode PNG should not be empty", bytes!!.isNotEmpty())
+    }
+  }
+
+  @Test
+  fun summaryLimitStatus_ignoresExteriorLimitsWhenAllExteriorLinesAreHidden() {
+    val generator = com.example.data.export.PdfReportGenerator
+    val exteriorLimits = mapOf(1 to DistanceLimit("6.00", "6.15"))
+    assertFalse(generator.hasConfiguredDistanceLimits(emptyMap(), exteriorLimits, emptySet()))
+    assertTrue(generator.hasConfiguredDistanceLimits(emptyMap(), exteriorLimits, setOf(2)))
+    assertTrue(generator.hasConfiguredDistanceLimits(mapOf(1 to DistanceLimit("5.40", "5.50")), emptyMap(), emptySet()))
   }
 
   @Test
@@ -303,6 +982,7 @@ class PilingCoreTest {
         rowCells = cells,
         rowActualSlopes = actuals,
         fixedSlopeRow = fixed,
+        language = "en",
       )
     assertTrue(textReport.contains("• *C1* (Exterior) P12"))
     assertTrue(textReport.contains("*C1* (Exterior) (Fixed →88.52°) — [P7] Actual =88.50° (Matching)"))
@@ -320,8 +1000,83 @@ class PilingCoreTest {
     val geom = com.example.data.export.PdfReportGenerator.computeCirclesLayout(hasFixed = true, hasActual = true)
     assertTrue("Circles should be enlarged (>= 30f)", geom.circleSize >= 30f)
     assertTrue("Fixed slope slot sits before P1", geom.fixedSlopeRight < geom.p1CenterX)
-    assertTrue("Actual slope slot sits immediately after P6", geom.actualSlotLeft > geom.p6CenterX)
-    assertTrue("Actual slope slot sits before P7", geom.actualSlotRight < geom.p7CenterX)
+    assertTrue("Actual slope slot sits immediately after P6", geom.actualSlotLeft > geom.p6CenterX + geom.circleSize / 2f)
+    assertTrue("Actual slope slot sits before P7", geom.actualSlotRight < geom.p7CenterX - geom.circleSize / 2f)
+  }
+
+  @Test
+  fun circlesLayout_keepsTwelveColumnsStableAndMovesActualWithCustomCenter() {
+    val generator = com.example.data.export.PdfReportGenerator
+    val layout = generator.computeCirclesLayout(hasFixed = true, hasActual = true)
+    val radius = layout.circleSize / 2f
+    val centers = (1..PilingConstants.MAX_COLS).map { layout.circleCenterX(it, true) }
+
+    assertEquals(PilingConstants.MAX_COLS, centers.size)
+    assertTrue("P1 must stay inside the left margin", centers.first() - radius >= 30f)
+    assertTrue("P12 must stay inside the right margin", centers.last() + radius <= generator.PAGE_W - 30f)
+    assertEquals(centers[1] - centers[0], centers[5] - centers[4], 0.01f)
+    assertEquals(centers[6] - centers[5] - 54f, centers[7] - centers[6], 0.01f)
+
+    val beforeFirst = generator.computeCirclesLayout(hasFixed = true, hasActual = true, actualAfterCol = 0)
+    assertTrue(beforeFirst.actualSlotRight < beforeFirst.p1CenterX - beforeFirst.circleSize / 2f)
+    assertTrue(
+      "Moving the actual slot before P1 must not push P12 outside the page",
+      beforeFirst.circleCenterX(PilingConstants.MAX_COLS, true) + radius <=
+        generator.PAGE_W - 30f,
+    )
+
+    val custom = generator.computeCirclesLayout(hasFixed = true, hasActual = true, actualAfterCol = 4)
+    val p4 = custom.circleCenterX(4, true)
+    val p5 = custom.circleCenterX(5, true)
+    assertTrue(custom.actualSlotLeft > p4 + custom.circleSize / 2f)
+    assertTrue(custom.actualSlotRight < p5 - custom.circleSize / 2f)
+  }
+
+  @Test
+  fun circlesLayout_usesElevenColumnsWhenExteriorLinesAreHidden() {
+    val generator = com.example.data.export.PdfReportGenerator
+    val layout =
+      generator.computeCirclesLayout(
+        hasFixed = false,
+        hasActual = true,
+        colsCount = PilingConstants.COLS,
+      )
+    val radius = layout.circleSize / 2f
+    val centers = (1..PilingConstants.COLS).map { layout.circleCenterX(it, true) }
+
+    assertEquals(PilingConstants.COLS, centers.size)
+    assertTrue(centers.first() - radius >= 30f)
+    assertTrue(centers.last() + radius <= generator.PAGE_W - 30f)
+    assertEquals(centers[1] - centers[0], centers[5] - centers[4], 0.01f)
+    assertEquals(centers[6] - centers[5] - 54f, centers[7] - centers[6], 0.01f)
+    assertTrue(layout.actualSlotLeft > centers[5] + radius)
+    assertTrue(layout.actualSlotRight < centers[6] - radius)
+  }
+
+  @Test
+  fun circlesLayout_allSlopePositionsStayInsidePageWithoutOverlap() {
+    val generator = com.example.data.export.PdfReportGenerator
+    for (cols in listOf(PilingConstants.COLS, PilingConstants.MAX_COLS)) {
+      for (after in 0 until cols) {
+        val layout =
+          generator.computeCirclesLayout(
+            hasFixed = true,
+            hasActual = true,
+            actualAfterCol = after,
+            colsCount = cols,
+          )
+        val radius = layout.circleSize / 2f
+        val centers = (1..cols).map { layout.circleCenterX(it, true) }
+        assertTrue(centers.first() - radius >= 30f)
+        assertTrue(centers.last() + radius <= generator.PAGE_W - 30f)
+        for (col in 1 until cols) {
+          val available =
+            centers[col] - radius - (centers[col - 1] + radius) -
+              if (after > 0 && col == after) 54f else 0f
+          assertTrue("Columns overlap at P$col with slope after P$after", available >= 0f)
+        }
+      }
+    }
   }
 
   @get:org.junit.Rule
@@ -389,9 +1144,6 @@ class PilingCoreTest {
                   rowCells = emptyMap(),
                   rowActualSlopes = emptyMap(),
                   fixedSlopeRow = null,
-                  blockCellsByRow = emptyMap(),
-                  blockActualSlopesByRow = emptyMap(),
-                  blockFixedSlopesByRow = emptyMap(),
                   savedReports = emptyList(),
                   previewBitmaps = emptyList(),
                   isBusyExport = false,
@@ -399,7 +1151,7 @@ class PilingCoreTest {
                   onSelectRow = {},
                   onOpenMenu = {},
                   onRefreshPreview = {},
-                  onSaveReportToRoom = { _, _, _ -> },
+                  onSaveReportToRoom = { _, _ -> },
                   onDeleteSavedReport = {},
                   onSavePdfToPhone = {},
                   onSavePdfViaSaf = {},
@@ -411,6 +1163,7 @@ class PilingCoreTest {
                   onWipeRow = {},
                 )
               }
+              com.example.ui.AppTab.CREW -> Unit
             }
           }
         }
@@ -426,6 +1179,7 @@ class PilingCoreTest {
     composeTestRule.onNodeWithTag("row_workspace_marker").assertIsDisplayed()
     composeTestRule.onNodeWithTag("nav_tab_reports").performClick()
     composeTestRule.onNodeWithTag("reports_screen").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("nav_tab_crew").assertExists()
     composeTestRule.onNodeWithTag("nav_tab_dashboard").performClick()
     composeTestRule.onNodeWithTag("dashboard_screen").assertIsDisplayed()
   }
@@ -527,6 +1281,7 @@ class PilingCoreTest {
         rowActualSlopes = emptyMap(),
         fixedSlopeRow = null,
         linePrefix = "M",
+        language = "en",
       )
     assertTrue(textReport.contains("• *M1* (Exterior) P3"))
     assertTrue(textReport.contains("• *M4* P3"))
@@ -538,6 +1293,7 @@ class PilingCoreTest {
         cellsByRow = mapOf(2 to cells),
         actualSlopesByRow = emptyMap(),
         linePrefix = "K",
+        language = "en",
       )
     assertTrue(scopedReport.contains("• *K1* (Exterior) P3"))
     assertTrue(scopedReport.contains("• *K4* P3"))
@@ -768,12 +1524,12 @@ class PilingCoreTest {
     assertEquals(0, moves[11])
 
     val planText = PilingMath.movePlanText(partialVals, limits)
-    assertTrue("Move plan text should contain move instructions: $planText", planText.contains("تحريك 2 سم"))
+    assertTrue("Move plan text should contain direct move instructions: $planText", planText.contains("حرّك 2 سم"))
 
     val advice = PilingMath.buildLineAdvice(4, partialVals, limits, actualSlope = null, fixedSlopeRow = null)
-    assertTrue("Line advice should contain live partial move plan: $advice", advice.contains("تحريك 2 سم"))
+    assertTrue("Line advice should contain live partial move plan: $advice", advice.contains("حرّك 2 سم"))
     val adviceExt = PilingMath.buildLineAdvice(1, partialVals, limits, actualSlope = null, fixedSlopeRow = null)
-    assertTrue("Exterior line advice should mention P7 and move plan: $adviceExt", adviceExt.contains("P7") && adviceExt.contains("تحريك 2 سم"))
+    assertTrue("Exterior line advice should mention P7 and move plan: $adviceExt", adviceExt.contains("P7") && adviceExt.contains("حرّك 2 سم"))
   }
 
   @Test
@@ -827,6 +1583,7 @@ class PilingCoreTest {
         rowCells = rowCells,
         rowActualSlopes = emptyMap(),
         customCommentTypes = listOf(customType),
+        language = "en",
       )
     assertTrue("Report should include custom comment section: $reportText", reportText.contains("*حقن خرسانة* (1)"))
     assertTrue("Report should include custom pile detail: $reportText", reportText.contains("• *C3* (Exterior) P5 (2 كيس)"))
@@ -904,6 +1661,43 @@ class PilingCoreTest {
   }
 
   @Test
+  fun rowHeader_hiddenExteriorLinesRemoveExtGeometryAndHiddenJumpTarget() {
+    composeTestRule.setContent {
+      com.example.ui.theme.PilingNotesTheme {
+        com.example.ui.components.PilingTopHeader(
+          activeBlock = "B85",
+          activeRow = 1,
+          rowCounts = listOf(0, 0, 0, 0),
+          blockCommentCounts = emptyMap(),
+          activeFilter = null,
+          lastEditedBlock = "B85",
+          lastEditedRow = 1,
+          lastEditedLine = 1,
+          visibleExteriorLines = emptySet(),
+          penMode = false,
+          multiSelectMode = false,
+          fieldMode = false,
+          savedFilesCount = 0,
+          onSelectBlock = {},
+          onSelectRow = {},
+          onOpenFilter = {},
+          onTogglePen = {},
+          onToggleMultiSelect = {},
+          onToggleFieldMode = {},
+          onOpenMenu = {},
+          onHeaderColClick = {},
+        )
+      }
+    }
+
+    composeTestRule.onNodeWithTag("jump_last_edited_button").assertDoesNotExist()
+    composeTestRule.onNodeWithText("P11").assertIsDisplayed()
+    composeTestRule.onNodeWithText("P12").assertDoesNotExist()
+    composeTestRule.onNodeWithText("Ext★").assertDoesNotExist()
+    composeTestRule.onNodeWithText("Ext").assertDoesNotExist()
+  }
+
+  @Test
   fun pointEditorSheet_showsCustomCommentAndInlineAddDialog() {
     var addedName: String? = null
     val existingCustom =
@@ -943,6 +1737,52 @@ class PilingCoreTest {
     composeTestRule.onNodeWithTag("custom_comment_save_button").performClick()
     composeTestRule.waitForIdle()
     assertEquals("حقن إسمنتي", addedName)
+  }
+
+  @Test
+  fun customCommentText_isReplacedOnEveryKeystroke() {
+    val selected = PileNotes().withCustomType("c_1", "")
+    assertEquals("", selected.customNotes["c_1"])
+    val halfTyped = selected.withCustomType("c_1", "حق")
+    assertEquals("حق", halfTyped.customNotes["c_1"])
+    assertEquals("حقن", halfTyped.withCustomType("c_1", "حقن").customNotes["c_1"])
+  }
+
+  @Test
+  fun pointEditorSheet_customCommentFieldAcceptsTyping() {
+    val existingCustom =
+      com.example.domain.model.CustomCommentType(
+        id = "c_1",
+        name = "معالجة تربة",
+        symbol = "T",
+        colorHex = "#10B981",
+      )
+    composeTestRule.setContent {
+      com.example.ui.theme.PilingNotesTheme {
+        com.example.ui.components.PointEditorSheet(
+          coord = com.example.domain.model.PointCoord(1, 2),
+          bulkCount = 0,
+          block = "B85",
+          row = 1,
+          customCommentTypes = listOf(existingCustom),
+          initialNotes = PileNotes(),
+          initialCenterActual = null,
+          fixedSlopeRow = null,
+          onSaveSingle = { _, _, _, _ -> },
+          onClearSingle = {},
+          onSaveAndNext = { _, _, _ -> },
+          onApplyBulk = { _, _ -> },
+          onShowError = {},
+          onDismiss = {},
+        )
+      }
+    }
+
+    composeTestRule.onNodeWithTag("pick_custom_c_1").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("input_custom_c_1").performScrollTo().performTextInput("حقن")
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("input_custom_c_1").assertTextContains("حقن")
   }
 
   @Test
@@ -1109,6 +1949,88 @@ class PilingCoreTest {
   }
 
   @Test
+  fun reportGenerators_hiddenExteriorLinesStillRenderStandardLines() {
+    val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+    val generator = com.example.data.export.PdfReportGenerator(context)
+    val cells =
+      mapOf(
+        com.example.domain.model.PointCoord(1, 1) to
+          PileNotes(auger = AugerNote(sg = "y", note = "HIDDEN_EXTERIOR")),
+        com.example.domain.model.PointCoord(4, 1) to
+          PileNotes(
+            auger = AugerNote(sg = "y", note = "VISIBLE_STANDARD"),
+            lineDist = LineDistMeasurement(to = 2, v = "5.45"),
+          ),
+      )
+    val actuals =
+      mapOf(
+        1 to com.example.domain.model.CenterSlopeActual(v = "77.77", rel = "same"),
+        4 to com.example.domain.model.CenterSlopeActual(v = "88.50", rel = "same"),
+      )
+
+    // Robolectric has no working PdfDocument backend; HD PNG exercises the same drawing path.
+    fun assertRenders(mode: com.example.domain.model.ReportMode, language: String) {
+      val png =
+        generator.generateHighResPngBytes(
+          mode = mode,
+          block = "B12",
+          row = 1,
+          rowCells = cells,
+          rowActualSlopes = actuals,
+          fixedSlopeRow = null,
+          limits = emptyMap(),
+          visibleExteriorLines = emptySet(),
+          language = language,
+        )
+      assertNotNull("HD image for $mode in $language should render standard lines", png)
+      assertTrue("HD image for $mode in $language should not be empty", png!!.size > 1000)
+    }
+
+    for (mode in com.example.domain.model.ReportMode.entries) {
+      assertRenders(mode, "en")
+      assertRenders(mode, "ar")
+    }
+  }
+
+  @Test
+  fun dashboard_rowFilterScopesChartsToSelectedRow() {
+    val cellsByRow =
+      mapOf(
+        1 to mapOf(com.example.domain.model.PointCoord(4, 1) to PileNotes(auger = AugerNote(sg = "y"))),
+        2 to mapOf(com.example.domain.model.PointCoord(4, 1) to PileNotes(ready = "")),
+        3 to emptyMap(),
+      )
+    val metrics = PilingMath.computeBlockDashboardMetrics(cellsByRow)
+
+    composeTestRule.setContent {
+      com.example.ui.theme.PilingNotesTheme(language = "en") {
+        com.example.ui.components.DashboardScreen(
+          activeBlock = "B1",
+          activeRow = 1,
+          blockCommentCounts = emptyMap(),
+          metrics = metrics,
+          totalReportsCount = 0,
+          completedProjectsTodayCount = 0,
+          savedFilesCount = 0,
+          onSelectBlock = {},
+          onFilterCommentClick = {},
+          onOpenMenu = {},
+        )
+      }
+    }
+
+    composeTestRule.onNodeWithTag("dashboard_row_filter_2").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("dashboard_row_card_1").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("dashboard_row_card_2").assertExists()
+    composeTestRule.onNodeWithTag("dashboard_row_card_3").assertDoesNotExist()
+
+    composeTestRule.onNodeWithTag("dashboard_row_filter_all").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("dashboard_row_card_1").assertExists()
+    composeTestRule.onNodeWithTag("dashboard_row_card_2").assertExists()
+    composeTestRule.onNodeWithTag("dashboard_row_card_3").assertExists()
+  }
+
+  @Test
   fun gridBoardAndSheets_render12PilesOnExteriorLinesAndCenterP7() {
     var clickedCoord: com.example.domain.model.PointCoord? = null
     composeTestRule.setContent {
@@ -1136,6 +2058,88 @@ class PilingCoreTest {
   }
 
   @Test
+  fun exteriorLinesSheet_togglesEachLineAndCanHideAll() {
+    var dismissed = false
+    composeTestRule.setContent {
+      com.example.ui.theme.PilingNotesTheme {
+        var visible by androidx.compose.runtime.remember {
+          androidx.compose.runtime.mutableStateOf(setOf(1, 3))
+        }
+        com.example.ui.components.ExteriorLinesSheet(
+          linePrefix = "T",
+          visibleExteriorLines = visible,
+          onToggleLine = { line, show ->
+            visible = if (show) visible + line else visible - line
+          },
+          onShowAll = { visible = PilingConstants.ALL_EXTERIOR_LINES },
+          onHideAll = { visible = emptySet() },
+          onDismiss = { dismissed = true },
+        )
+      }
+    }
+
+    composeTestRule.onNodeWithText("T1").assertIsDisplayed()
+    composeTestRule.onNodeWithText("T2").assertIsDisplayed()
+    composeTestRule.onNodeWithText("T3").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("exterior_line_1_switch").assertIsOn()
+    composeTestRule.onNodeWithTag("exterior_line_2_switch").assertIsOff()
+    composeTestRule.onNodeWithTag("exterior_line_3_switch").assertIsOn()
+
+    composeTestRule.onNodeWithTag("exterior_line_2_switch").performClick()
+    composeTestRule.onNodeWithTag("exterior_line_2_switch").assertIsOn()
+    composeTestRule.onNodeWithTag("hide_all_exterior_lines_button").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("exterior_line_1_switch").assertIsOff()
+    composeTestRule.onNodeWithTag("exterior_line_2_switch").assertIsOff()
+    composeTestRule.onNodeWithTag("exterior_line_3_switch").assertIsOff()
+    composeTestRule.onNodeWithTag("show_all_exterior_lines_button").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("exterior_line_1_switch").assertIsOn()
+    composeTestRule.onNodeWithTag("exterior_line_2_switch").assertIsOn()
+    composeTestRule.onNodeWithTag("exterior_line_3_switch").assertIsOn()
+    composeTestRule.onNodeWithTag("exterior_lines_done").performScrollTo().performClick()
+    composeTestRule.runOnIdle { assertTrue(dismissed) }
+  }
+
+  @Test
+  fun gridBoard_hiddenExteriorLinesLeaveNoBlankRows() {
+    var visible by androidx.compose.runtime.mutableStateOf(setOf(1, 3))
+    composeTestRule.setContent {
+      com.example.ui.theme.PilingNotesTheme {
+        com.example.ui.components.PilingGridBoard(
+          rowCells = emptyMap(),
+          rowActualSlopes = emptyMap(),
+          slopeRow = null,
+          linePrefix = "T",
+          activeFilter = null,
+          visibleExteriorLines = visible,
+          multiSelectMode = false,
+          selectedPoints = emptySet(),
+          penMode = false,
+          onDotClick = {},
+          onLineLabelClick = {},
+        )
+      }
+    }
+
+    composeTestRule.onNodeWithTag("line_header_1").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("line_header_2").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("line_header_3").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("line_header_4").assertIsDisplayed()
+
+    composeTestRule.runOnUiThread { visible = emptySet() }
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("line_header_1").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("line_header_3").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("line_header_4").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("exterior_section_banner").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("standard_section_banner").assertIsDisplayed()
+    composeTestRule.onNodeWithText("T4 – T54").assertIsDisplayed()
+    composeTestRule.onNodeWithText("P1 – P11").assertIsDisplayed()
+    composeTestRule.onNodeWithText("P11→").assertIsDisplayed()
+    composeTestRule.onNodeWithText("P7★").assertDoesNotExist()
+    composeTestRule.onNodeWithText("P12→").assertDoesNotExist()
+  }
+
+  @Test
   fun lineDistancesAndPointEditorSheets_adaptForExteriorLine1AndStandardLine4() {
     var line by androidx.compose.runtime.mutableIntStateOf(1)
     composeTestRule.setContent {
@@ -1156,13 +2160,13 @@ class PilingCoreTest {
     }
 
     composeTestRule.onNodeWithTag("dist_gap_11").performScrollTo().assertIsDisplayed()
-    composeTestRule.onNodeWithText("C1 · Exterior").performScrollTo().assertIsDisplayed()
-    composeTestRule.onNodeWithText("12 بايل (← P1 شمال · P12 جنوب →) · السنتر P7").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithText("C1 · الخارجي").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithText("12 بايل (← P1 شمال · P12 جنوب →) · المركز P7").performScrollTo().assertIsDisplayed()
 
     composeTestRule.runOnUiThread { line = 4 }
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("dist_gap_10").performScrollTo().assertIsDisplayed()
-    composeTestRule.onNodeWithText("11 بايل (← P1 شمال · P11 جنوب →) · السنتر P6").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithText("11 بايل (← P1 شمال · P11 جنوب →) · المركز P6").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithTag("dist_gap_11").assertDoesNotExist()
   }
 
@@ -1175,6 +2179,7 @@ class PilingCoreTest {
           bulkCount = 0,
           block = "B12",
           row = 1,
+          centerCol = 7,
           initialNotes = PileNotes(),
           initialCenterActual = com.example.domain.model.CenterSlopeActual(v = "88.7", rel = "same"),
           fixedSlopeRow = null,
@@ -1189,8 +2194,8 @@ class PilingCoreTest {
       }
     }
 
-    composeTestRule.onNodeWithText("C1 (Exterior) - P7 (سنتر)").assertIsDisplayed()
-    composeTestRule.onNodeWithText("ميل السنتر (P7) · Exterior").assertIsDisplayed()
+    composeTestRule.onNodeWithText("C1 (الخارجي) - P7 (المركز)").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithText("ميل المركز (P7) · الخارجي").performScrollTo().assertIsDisplayed()
   }
 
   @Test
@@ -1465,15 +2470,15 @@ class PilingCoreTest {
     composeTestRule.onNodeWithText("C4 - P5").performScrollTo().assertIsDisplayed()
 
     // Add a comment on P5, then tap P6 -> P5 auto-saves and P6 center panel opens
-    composeTestRule.onNodeWithTag("pick_handover").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("pick_sign").performScrollTo().performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("sheet_pile_6").performScrollTo().performClick()
     composeTestRule.waitForIdle()
 
     assertEquals(2, savedEvents.size)
     assertEquals(com.example.domain.model.PointCoord(4, 5), savedEvents[1].first)
-    assertTrue(savedEvents[1].second.hasType(com.example.domain.model.NoteType.HANDOVER))
-    composeTestRule.onNodeWithText("C4 - P6 (سنتر)").performScrollTo().assertIsDisplayed()
+    assertTrue(savedEvents[1].second.hasType(com.example.domain.model.NoteType.SIGN))
+    composeTestRule.onNodeWithText("C4 - P6 (المركز)").performScrollTo().assertIsDisplayed()
 
     // Switch to Distances tab inside the same sheet
     composeTestRule.onNodeWithTag("point_editor_tab_distances").performScrollTo().performClick()
@@ -1525,7 +2530,7 @@ class PilingCoreTest {
 
     val dthDown = com.example.domain.model.DthNote(mode = "down", sg = "y")
     assertEquals("Drill Down, Signed", PilingMath.formatDthEnglish(dthDown))
-    assertEquals("حفر لأسفل · تم التوقيع", PilingMath.formatArabicDetail(com.example.domain.model.NoteType.DTH, PileNotes(dth = dthDown)))
+    assertEquals("احفر لأسفل · تم التوقيع", PilingMath.formatArabicDetail(com.example.domain.model.NoteType.DTH, PileNotes(dth = dthDown)))
 
     val decodedUnspecified = PilingSerializer.decodePileNotes("""{"dth":{"sg":"n","note":""}}""")
     assertEquals("", decodedUnspecified.dth?.mode)
@@ -1567,7 +2572,7 @@ class PilingCoreTest {
     // Sheet closes ONLY when pressing Save & Close
     composeTestRule.onNodeWithTag("point_close_button").assertDoesNotExist()
     composeTestRule.onNodeWithTag("point_save_button").performScrollTo().assertIsDisplayed()
-    composeTestRule.onNodeWithText("حفظ وإغلاق").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("point_save_button").assertTextContains("حفظ وإغلاق")
     composeTestRule.onNodeWithTag("point_save_button").performClick()
     composeTestRule.waitForIdle()
 
@@ -1616,9 +2621,6 @@ class PilingCoreTest {
           rowCells = rowCells,
           rowActualSlopes = mapOf(1 to com.example.domain.model.CenterSlopeActual(v = "89.1", rel = "same")),
           fixedSlopeRow = null,
-          blockCellsByRow = mapOf(1 to rowCells),
-          blockActualSlopesByRow = emptyMap(),
-          blockFixedSlopesByRow = emptyMap(),
           savedReports = emptyList(),
           previewBitmaps = listOf(bmp1, bmp2),
           isBusyExport = false,
@@ -1627,7 +2629,7 @@ class PilingCoreTest {
           onSelectRow = {},
           onOpenMenu = {},
           onRefreshPreview = {},
-          onSaveReportToRoom = { _, _, _ -> },
+          onSaveReportToRoom = { _, _ -> },
           onDeleteSavedReport = {},
           onSavePdfToPhone = {},
           onSavePdfViaSaf = {},
@@ -1649,7 +2651,7 @@ class PilingCoreTest {
     composeTestRule.onNodeWithTag("preview_page_chip_1").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithTag("preview_page_chip_2").performScrollTo().performClick()
     composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithText("معاينة A4 · صفحة 2 من 2").assertIsDisplayed()
+    composeTestRule.onNodeWithText("معاينة A4 · صفحة 2 من 2").performScrollTo().assertIsDisplayed()
 
     composeTestRule.onNodeWithTag("preview_zoom_in_button").performScrollTo().performClick()
     composeTestRule.waitForIdle()
@@ -1800,13 +2802,11 @@ class PilingCoreTest {
     assertEquals(54, metrics.rowSummaries[0].totalLines)
 
     var selectedRow = 1
-    var openedDirections = false
     composeTestRule.setContent {
       com.example.ui.theme.PilingNotesTheme {
         com.example.ui.components.DashboardScreen(
           activeBlock = "B1",
           activeRow = selectedRow,
-          siteDirections = com.example.domain.model.SiteDirections(),
           blockCommentCounts = mapOf("B1" to 3),
           metrics = metrics,
           totalReportsCount = 2,
@@ -1814,15 +2814,11 @@ class PilingCoreTest {
           savedFilesCount = 0,
           onSelectBlock = {},
           onSelectRow = { selectedRow = it },
-          onOpenSiteDirections = { openedDirections = true },
           onFilterCommentClick = {},
           onOpenMenu = {},
         )
       }
     }
-
-    composeTestRule.onNodeWithTag("dashboard_site_directions_button").performScrollTo().assertIsDisplayed().performClick()
-    assertTrue("Clicking directions strip must open SiteDirectionsSheet", openedDirections)
 
     composeTestRule.onNodeWithTag("dashboard_rows_section").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithTag("dashboard_row_card_1").performScrollTo().assertIsDisplayed()
@@ -1912,9 +2908,38 @@ class PilingCoreTest {
         rowCells = cells,
         rowActualSlopes = emptyMap(),
         linePrefix = "T",
+        language = "en",
       )
-    assertTrue("Report must include implicit handover section: $report", report.contains("*Ready for Handover (Auto)* (10)"))
+    assertTrue("Report must include implicit handover section: $report", report.contains("*Ready for Handover (Auto) (10)*"))
     assertTrue(report.contains("*T4* P1, P3, P4, P5, P6, P7, P8, P9, P10, P11"))
+  }
+
+  @Test
+  fun pileWithComment_isNeverCountedReadyForHandoverEvenWithStoredHandoverFlag() {
+    val commentedHandoverPile =
+      PileNotes(
+        handover = "",
+        dist = DistMoveNote(v = "2", unit = "cm", dir = "N"),
+      )
+    val cleanHandoverPile = PileNotes(handover = "")
+    assertTrue(!PilingMath.isExplicitHandoverPile(commentedHandoverPile))
+    assertTrue(PilingMath.isExplicitHandoverPile(cleanHandoverPile))
+    assertTrue(!PilingMath.isExplicitHandoverPile(PileNotes(handover = "", ready = "")))
+
+    val cells =
+      mapOf(
+        com.example.domain.model.PointCoord(4, 5) to PileNotes(lineDist = LineDistMeasurement(to = 6, v = "5.45")),
+        com.example.domain.model.PointCoord(4, 6) to PileNotes(lineDist = LineDistMeasurement(to = 7, v = "5.46")),
+        com.example.domain.model.PointCoord(4, 2) to commentedHandoverPile,
+        com.example.domain.model.PointCoord(4, 3) to cleanHandoverPile,
+      )
+
+    val metrics = PilingMath.computeBlockDashboardMetrics(mapOf(1 to cells))
+    // Line 4 has 11 piles: P2 carries a comment so it blocks handover; the other 10 are ready.
+    assertEquals(10, metrics.handoverPilesCount)
+    assertEquals(1, metrics.incompletePilesCount)
+    // P2 never becomes handover-ready, so the line itself is not ready for handover.
+    assertEquals(0, metrics.readyLinesCount)
   }
 
   @Test

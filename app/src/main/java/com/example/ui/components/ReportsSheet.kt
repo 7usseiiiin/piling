@@ -7,6 +7,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -33,6 +34,7 @@ import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -70,11 +72,13 @@ import com.example.domain.model.ReportAppearanceConfig
 import com.example.domain.model.ReportMode
 import com.example.domain.model.SiteDirections
 import com.example.domain.model.SlopeRowData
+import com.example.ui.theme.LocalAppStrings
 import com.example.ui.theme.LocalPilingColors
-import com.example.ui.theme.AccentTeal
+import com.example.ui.theme.AccentIndigo
 import com.example.ui.theme.StatusBadRed
 import com.example.ui.theme.StatusOkGreen
 import com.example.ui.theme.WhatsAppGreen
+import com.example.ui.theme.localizedAppearanceText
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -90,12 +94,12 @@ fun ReportsScreen(
   noteTypeTitles: Map<String, String> = emptyMap(),
   blockCommentCounts: Map<String, Int>,
   savedFilesCount: Int,
+  visibleRows: Set<Int> = setOf(1, 2, 3),
+  visibleExteriorLines: Set<Int> = PilingConstants.ALL_EXTERIOR_LINES,
+  tJointLines: Set<Int> = emptySet(),
   rowCells: Map<PointCoord, PileNotes>,
   rowActualSlopes: Map<Int, CenterSlopeActual>,
   fixedSlopeRow: SlopeRowData?,
-  blockCellsByRow: Map<Int, Map<PointCoord, PileNotes>>,
-  blockActualSlopesByRow: Map<Int, Map<Int, CenterSlopeActual>>,
-  blockFixedSlopesByRow: Map<Int, SlopeRowData>,
   savedReports: List<ReportSnapshotEntity>,
   previewBitmaps: List<Bitmap>,
   isBusyExport: Boolean,
@@ -108,9 +112,11 @@ fun ReportsScreen(
   hiddenNoteKeys: Set<String> = emptySet(),
   hiddenCustomIds: Set<String> = emptySet(),
   onOpenReportContent: () -> Unit = {},
+  onOpenVisibleRows: () -> Unit = {},
+  onOpenExteriorLines: () -> Unit = {},
   onOpenMenu: () -> Unit,
   onRefreshPreview: (ReportMode) -> Unit,
-  onSaveReportToRoom: (scopeFullBlock: Boolean, mode: ReportMode, reportText: String) -> Unit,
+  onSaveReportToRoom: (mode: ReportMode, reportText: String) -> Unit,
   onDeleteSavedReport: (Long) -> Unit,
   onSavePdfToPhone: (ReportMode) -> Unit,
   onSavePdfViaSaf: (ReportMode) -> Unit,
@@ -124,8 +130,11 @@ fun ReportsScreen(
   onOpenExteriorLimits: () -> Unit = onOpenLimits,
   limitsKey: Any? = null,
   onWipeRow: () -> Unit,
+  canWipeRow: Boolean = true,
   modifier: Modifier = Modifier,
+  language: String = "ar",
 ) {
+  val strings = LocalAppStrings.current
   val ext = LocalPilingColors.current
   var showBlockPicker by remember { mutableStateOf(false) }
   var showLinePrefixPicker by remember { mutableStateOf(false) }
@@ -151,20 +160,19 @@ fun ReportsScreen(
           BrandEmblem(modifier = Modifier.size(34.dp))
           Column(modifier = Modifier.weight(1f)) {
             Text(
-              text = appearance.reportTitle.ifBlank { "Mechanical pilling self 4" },
+              text = localizedAppearanceText(
+                appearance.reportTitle,
+                "Mechanical pilling self 4",
+                "Mechanical pilling self 4",
+                strings,
+              ),
               style = MaterialTheme.typography.titleMedium,
               fontWeight = FontWeight.ExtraBold,
               color = headerTitleColor,
-              maxLines = 1,
+              maxLines = 2,
               overflow = TextOverflow.Ellipsis,
             )
           }
-
-          LinePrefixPillButton(
-            linePrefix = linePrefix,
-            onClick = { showLinePrefixPicker = true },
-            modifier = Modifier.testTag("reports_line_prefix_button"),
-          )
 
           Surface(
             onClick = { showBlockPicker = true },
@@ -185,7 +193,7 @@ fun ReportsScreen(
               Spacer(Modifier.width(4.dp))
               Icon(
                 imageVector = Icons.Default.KeyboardArrowDown,
-                contentDescription = "اختر البلوك",
+                contentDescription = strings["Choose block"],
                 tint = ext.mutedText,
                 modifier = Modifier.size(18.dp),
               )
@@ -202,7 +210,7 @@ fun ReportsScreen(
             ) {
               Icon(
                 imageVector = Icons.Default.Menu,
-                contentDescription = "القائمة والتخزين",
+                contentDescription = strings["Menu & phone storage"],
                 tint = MaterialTheme.colorScheme.onSurface,
               )
             }
@@ -213,39 +221,52 @@ fun ReportsScreen(
                     .padding(4.dp)
                     .size(9.dp)
                     .clip(CircleShape)
-                    .background(AccentTeal)
+                    .background(AccentIndigo)
               )
             }
           }
         }
 
         Row(
+          verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(6.dp),
           modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 10.dp),
         ) {
-          for (r in 1..PilingConstants.ROWS) {
-            val selected = r == row
-            Surface(
-              onClick = { onSelectRow(r) },
-              shape = RoundedCornerShape(10.dp),
-              color =
-                if (selected) MaterialTheme.colorScheme.primary
-                else MaterialTheme.colorScheme.background,
-              border =
-                BorderStroke(
-                  1.dp,
-                  if (selected) MaterialTheme.colorScheme.primary else ext.lineBorder,
-                ),
-              modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-            ) {
-              Box(contentAlignment = Alignment.Center) {
-                Text(
-                  text = "Row $r",
-                  style = MaterialTheme.typography.labelLarge,
-                  color =
-                    if (selected) MaterialTheme.colorScheme.onPrimary
-                    else MaterialTheme.colorScheme.onSurface,
-                )
+          LinePrefixPillButton(
+            linePrefix = linePrefix,
+            onClick = { showLinePrefixPicker = true },
+            modifier = Modifier.testTag("reports_line_prefix_button"),
+          )
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            modifier =
+              Modifier.weight(1f)
+                .clip(RoundedCornerShape(14.dp))
+                .background(MaterialTheme.colorScheme.background)
+                .border(1.dp, ext.lineBorder, RoundedCornerShape(14.dp))
+                .padding(3.dp),
+          ) {
+            for (r in (1..PilingConstants.ROWS).filter { it in visibleRows }) {
+              val selected = r == row
+              Surface(
+                onClick = { onSelectRow(r) },
+                shape = RoundedCornerShape(11.dp),
+                color =
+                  if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                shadowElevation = if (selected) 1.dp else 0.dp,
+                modifier = Modifier.weight(1f).heightIn(min = 42.dp),
+              ) {
+                Box(contentAlignment = Alignment.Center) {
+                  Text(
+                    text = strings.format("Row %1\$d", r),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
+                    color =
+                      if (selected) MaterialTheme.colorScheme.onPrimary
+                      else MaterialTheme.colorScheme.onSurface,
+                  )
+                }
               }
             }
           }
@@ -272,9 +293,6 @@ fun ReportsScreen(
         rowCells = rowCells,
         rowActualSlopes = rowActualSlopes,
         fixedSlopeRow = fixedSlopeRow,
-        blockCellsByRow = blockCellsByRow,
-        blockActualSlopesByRow = blockActualSlopesByRow,
-        blockFixedSlopesByRow = blockFixedSlopesByRow,
         savedReports = savedReports,
         previewBitmaps = previewBitmaps,
         isBusyExport = isBusyExport,
@@ -285,6 +303,11 @@ fun ReportsScreen(
         hiddenNoteKeys = hiddenNoteKeys,
         hiddenCustomIds = hiddenCustomIds,
         onOpenReportContent = onOpenReportContent,
+        visibleRows = visibleRows,
+        onOpenVisibleRows = onOpenVisibleRows,
+        visibleExteriorLines = visibleExteriorLines,
+        tJointLines = tJointLines,
+        onOpenExteriorLines = onOpenExteriorLines,
         onRefreshPreview = onRefreshPreview,
         onSaveReportToRoom = onSaveReportToRoom,
         onDeleteSavedReport = onDeleteSavedReport,
@@ -300,7 +323,9 @@ fun ReportsScreen(
         onOpenExteriorLimits = onOpenExteriorLimits,
         limitsKey = limitsKey,
         onWipeRow = onWipeRow,
+        canWipeRow = canWipeRow,
         onDismiss = {},
+        language = language,
       )
     }
   }
@@ -342,9 +367,8 @@ fun ReportsSheet(
   rowCells: Map<PointCoord, PileNotes>,
   rowActualSlopes: Map<Int, CenterSlopeActual>,
   fixedSlopeRow: SlopeRowData?,
-  blockCellsByRow: Map<Int, Map<PointCoord, PileNotes>>,
-  blockActualSlopesByRow: Map<Int, Map<Int, CenterSlopeActual>>,
-  blockFixedSlopesByRow: Map<Int, SlopeRowData>,
+  visibleExteriorLines: Set<Int> = PilingConstants.ALL_EXTERIOR_LINES,
+  tJointLines: Set<Int> = emptySet(),
   savedReports: List<ReportSnapshotEntity>,
   previewBitmaps: List<Bitmap>,
   isBusyExport: Boolean,
@@ -354,8 +378,11 @@ fun ReportsSheet(
   hiddenNoteKeys: Set<String> = emptySet(),
   hiddenCustomIds: Set<String> = emptySet(),
   onOpenReportContent: () -> Unit = {},
+  visibleRows: Set<Int> = setOf(1, 2, 3),
+  onOpenVisibleRows: () -> Unit = {},
+  onOpenExteriorLines: () -> Unit = {},
   onRefreshPreview: (ReportMode) -> Unit,
-  onSaveReportToRoom: (scopeFullBlock: Boolean, mode: ReportMode, reportText: String) -> Unit,
+  onSaveReportToRoom: (mode: ReportMode, reportText: String) -> Unit,
   onDeleteSavedReport: (Long) -> Unit,
   onSavePdfToPhone: (ReportMode) -> Unit,
   onSavePdfViaSaf: (ReportMode) -> Unit,
@@ -369,9 +396,12 @@ fun ReportsSheet(
   onOpenExteriorLimits: () -> Unit = onOpenLimits,
   limitsKey: Any? = null,
   onWipeRow: () -> Unit,
+  canWipeRow: Boolean = true,
   onDismiss: () -> Unit,
+  language: String = "ar",
 ) {
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+  val strings = LocalAppStrings.current
   val ext = LocalPilingColors.current
   val sheetTitleColor =
     if (ext.isDark && appearance.titleColorHex.equals("#10222B", ignoreCase = true)) {
@@ -398,7 +428,12 @@ fun ReportsSheet(
         modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
       ) {
         Text(
-          text = appearance.reportTitle.ifBlank { "Mechanical pilling self 4" },
+          text = localizedAppearanceText(
+            appearance.reportTitle,
+            "Mechanical pilling self 4",
+            "Mechanical pilling self 4",
+            strings,
+          ),
           style = MaterialTheme.typography.titleLarge,
           color = sheetTitleColor,
           modifier = Modifier.weight(1f),
@@ -406,8 +441,8 @@ fun ReportsSheet(
         IconButton(onClick = onOpenAppearance) {
           Icon(
             imageVector = Icons.Default.Palette,
-            contentDescription = "تخصيص الألوان والعناوين",
-            tint = PilingMath.parseComposeColor(appearance.p6ColorHex, AccentTeal),
+            contentDescription = strings["Customize colors and titles"],
+            tint = PilingMath.parseComposeColor(appearance.p6ColorHex, AccentIndigo),
           )
         }
       }
@@ -422,9 +457,6 @@ fun ReportsSheet(
         rowCells = rowCells,
         rowActualSlopes = rowActualSlopes,
         fixedSlopeRow = fixedSlopeRow,
-        blockCellsByRow = blockCellsByRow,
-        blockActualSlopesByRow = blockActualSlopesByRow,
-        blockFixedSlopesByRow = blockFixedSlopesByRow,
         savedReports = savedReports,
         previewBitmaps = previewBitmaps,
         isBusyExport = isBusyExport,
@@ -452,11 +484,19 @@ fun ReportsSheet(
         },
         limitsKey = limitsKey,
         onWipeRow = onWipeRow,
+        canWipeRow = canWipeRow,
         centerByRow = centerByRow,
         hiddenNoteKeys = hiddenNoteKeys,
         hiddenCustomIds = hiddenCustomIds,
         onOpenReportContent = onOpenReportContent,
+        visibleExteriorLines = visibleExteriorLines,
+        tJointLines = tJointLines,
+        onOpenExteriorLines = {
+          onDismiss()
+          onOpenExteriorLines()
+        },
         onDismiss = onDismiss,
+        language = language,
       )
     }
   }
@@ -474,9 +514,8 @@ private fun ReportsContent(
   rowCells: Map<PointCoord, PileNotes>,
   rowActualSlopes: Map<Int, CenterSlopeActual>,
   fixedSlopeRow: SlopeRowData?,
-  blockCellsByRow: Map<Int, Map<PointCoord, PileNotes>>,
-  blockActualSlopesByRow: Map<Int, Map<Int, CenterSlopeActual>>,
-  blockFixedSlopesByRow: Map<Int, SlopeRowData>,
+  visibleExteriorLines: Set<Int> = PilingConstants.ALL_EXTERIOR_LINES,
+  tJointLines: Set<Int> = emptySet(),
   savedReports: List<ReportSnapshotEntity>,
   previewBitmaps: List<Bitmap>,
   isBusyExport: Boolean,
@@ -484,7 +523,7 @@ private fun ReportsContent(
   showCloseButton: Boolean,
   onOpenAppearance: () -> Unit = {},
   onRefreshPreview: (ReportMode) -> Unit,
-  onSaveReportToRoom: (scopeFullBlock: Boolean, mode: ReportMode, reportText: String) -> Unit,
+  onSaveReportToRoom: (mode: ReportMode, reportText: String) -> Unit,
   onDeleteSavedReport: (Long) -> Unit,
   onSavePdfToPhone: (ReportMode) -> Unit,
   onSavePdfViaSaf: (ReportMode) -> Unit,
@@ -498,19 +537,27 @@ private fun ReportsContent(
   onOpenExteriorLimits: () -> Unit = onOpenLimits,
   limitsKey: Any? = null,
   onWipeRow: () -> Unit,
+  canWipeRow: Boolean = true,
   centerByRow: Map<Int, Int> = emptyMap(),
   hiddenNoteKeys: Set<String> = emptySet(),
   hiddenCustomIds: Set<String> = emptySet(),
   onOpenReportContent: () -> Unit = {},
+  visibleRows: Set<Int> = setOf(1, 2, 3),
+  onOpenVisibleRows: () -> Unit = {},
+  onOpenExteriorLines: () -> Unit = {},
   onDismiss: () -> Unit,
+  language: String,
 ) {
+  val strings = LocalAppStrings.current
   val ext = LocalPilingColors.current
   var reportMode by remember { mutableStateOf(ReportMode.LIST) }
-  var fullBlockScope by remember { mutableStateOf(false) }
   var showListVisualPreview by remember { mutableStateOf(false) }
   var fullscreenPage by remember { mutableStateOf<Int?>(null) }
   var wipeArmed by remember { mutableStateOf(false) }
-  val rowStats = remember(rowCells, rowActualSlopes) { computeRowReportStats(rowCells, rowActualSlopes) }
+  val rowStats =
+    remember(rowCells, rowActualSlopes, visibleExteriorLines) {
+      computeRowReportStats(rowCells, rowActualSlopes, visibleExteriorLines)
+    }
 
   val initialReportText =
     remember(
@@ -521,61 +568,63 @@ private fun ReportsContent(
       appearance.reportTitle,
       customCommentTypes,
       noteTypeTitles,
-      fullBlockScope,
       rowCells,
       rowActualSlopes,
       fixedSlopeRow,
-      blockCellsByRow,
-      blockActualSlopesByRow,
-      blockFixedSlopesByRow,
       centerByRow,
       hiddenNoteKeys,
       hiddenCustomIds,
+      visibleExteriorLines,
+      tJointLines,
+      language,
     ) {
-      if (fullBlockScope) {
-        PilingMath.buildScopedTextReport(
-          block = block,
-          scopeRow = null,
-          cellsByRow = blockCellsByRow,
-          actualSlopesByRow = blockActualSlopesByRow,
-          fixedSlopesByRow = blockFixedSlopesByRow,
-          linePrefix = linePrefix,
-          reportTitle = appearance.reportTitle,
-          customCommentTypes = customCommentTypes,
-          noteTypeTitles = noteTypeTitles,
-          siteDirections = siteDirections,
-          centerByRow = centerByRow,
-          hiddenNoteKeys = hiddenNoteKeys,
-          hiddenCustomIds = hiddenCustomIds,
-        )
-      } else {
-        PilingMath.buildTextReport(
-          block = block,
-          row = row,
-          rowCells = rowCells,
-          rowActualSlopes = rowActualSlopes,
-          fixedSlopeRow = fixedSlopeRow,
-          linePrefix = linePrefix,
-          reportTitle = appearance.reportTitle,
-          customCommentTypes = customCommentTypes,
-          noteTypeTitles = noteTypeTitles,
-          siteDirections = siteDirections,
-          centerCol = centerByRow[row],
-          hiddenNoteKeys = hiddenNoteKeys,
-          hiddenCustomIds = hiddenCustomIds,
-        )
-      }
+      PilingMath.buildTextReport(
+        block = block,
+        row = row,
+        rowCells = rowCells,
+        rowActualSlopes = rowActualSlopes,
+        fixedSlopeRow = fixedSlopeRow,
+        linePrefix = linePrefix,
+        reportTitle = localizedAppearanceText(
+          appearance.reportTitle,
+          "Mechanical pilling self 4",
+          "Mechanical pilling self 4",
+          strings,
+        ),
+        customCommentTypes = customCommentTypes,
+        noteTypeTitles = noteTypeTitles,
+        siteDirections = siteDirections,
+        centerCol = centerByRow[row],
+        hiddenNoteKeys = hiddenNoteKeys,
+        hiddenCustomIds = hiddenCustomIds,
+        visibleExteriorLines = visibleExteriorLines,
+        tJointLines = tJointLines,
+        language = language,
+      )
     }
   var editableText by remember(initialReportText) { mutableStateOf(initialReportText) }
 
-  LaunchedEffect(reportMode, block, row, linePrefix, siteDirections, appearance, customCommentTypes, noteTypeTitles, rowCells, rowActualSlopes, limitsKey) {
+  LaunchedEffect(
+    reportMode,
+    block,
+    row,
+    linePrefix,
+    siteDirections,
+    appearance,
+    customCommentTypes,
+    noteTypeTitles,
+    rowCells,
+    rowActualSlopes,
+    limitsKey,
+    visibleExteriorLines,
+    tJointLines,
+    language,
+  ) {
     onRefreshPreview(reportMode)
   }
 
   Column(modifier = Modifier.fillMaxWidth()) {
     ReportSummaryStrip(
-      block = block,
-      row = row,
       commentedPilesCount = rowStats.commentedPiles,
       activeLinesCount = rowStats.activeLines,
       distancesCount = rowStats.distancesCount,
@@ -583,19 +632,93 @@ private fun ReportsContent(
       modifier = Modifier.padding(bottom = 10.dp),
     )
 
+    val visibleLineLabels =
+      visibleExteriorLines.sorted().joinToString(" · ") { "$linePrefix$it" }
+        .ifEmpty { strings["Hidden"] }
+    val visibleRowLabels =
+      visibleRows.sorted().joinToString(" · ") { it.toString() }
+        .ifEmpty { strings["Hidden"] }
+    Row(
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+      modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+    ) {
+      OutlinedButton(
+        onClick = onOpenVisibleRows,
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, ext.lineBorder),
+        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+        modifier = Modifier.weight(1f).heightIn(min = 56.dp).testTag("reports_open_visible_rows"),
+      ) {
+        Icon(
+          imageVector = Icons.Default.Visibility,
+          contentDescription = null,
+          tint = MaterialTheme.colorScheme.onSurface,
+          modifier = Modifier.size(20.dp),
+        )
+        Spacer(Modifier.width(6.dp))
+        Column(modifier = Modifier.weight(1f)) {
+          Text(
+            text = strings["Visible rows"],
+            style = MaterialTheme.typography.labelSmall,
+            color = ext.mutedText,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+          Text(
+            text = visibleRowLabels,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+      }
+      OutlinedButton(
+        onClick = onOpenExteriorLines,
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, ext.lineBorder),
+        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+        modifier = Modifier.weight(1f).heightIn(min = 56.dp).testTag("reports_open_exterior_lines"),
+      ) {
+        Icon(
+          imageVector = Icons.Default.Visibility,
+          contentDescription = null,
+          tint = MaterialTheme.colorScheme.onSurface,
+          modifier = Modifier.size(20.dp),
+        )
+        Spacer(Modifier.width(6.dp))
+        Column(modifier = Modifier.weight(1f)) {
+          Text(
+            text = strings["Visible lines"],
+            style = MaterialTheme.typography.labelSmall,
+            color = ext.mutedText,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+          Text(
+            text = visibleLineLabels,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+      }
+    }
+
     OutlinedButton(
       onClick = onOpenAppearance,
       shape = RoundedCornerShape(12.dp),
-      border = BorderStroke(1.dp, PilingMath.parseComposeColor(appearance.p6ColorHex, AccentTeal).copy(alpha = 0.55f)),
+      border = BorderStroke(1.dp, PilingMath.parseComposeColor(appearance.p6ColorHex, AccentIndigo).copy(alpha = 0.55f)),
       modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp).heightIn(min = 48.dp).testTag("customize_report_appearance_button"),
     ) {
       Icon(
         imageVector = Icons.Default.Palette,
         contentDescription = null,
-        tint = PilingMath.parseComposeColor(appearance.p6ColorHex, AccentTeal),
+        tint = PilingMath.parseComposeColor(appearance.p6ColorHex, AccentIndigo),
       )
       Spacer(Modifier.width(8.dp))
-      Text("تخصيص الألوان والعناوين")
+      Text(strings["Customize colors and titles"])
     }
     OutlinedButton(
       onClick = onOpenReportContent,
@@ -609,7 +732,7 @@ private fun ReportsContent(
         tint = MaterialTheme.colorScheme.onSurface,
       )
       Spacer(Modifier.width(8.dp))
-      Text("محتوى التقارير (تحديد الكومنتات)")
+      Text(strings["Report content (select comments)"])
     }
     // 2x2 segmented report mode selector
     Column(
@@ -622,7 +745,11 @@ private fun ReportsContent(
           .padding(4.dp),
     ) {
       val pairs =
-        listOf(ReportMode.LIST to ReportMode.MATRIX, ReportMode.DISTANCES to ReportMode.CIRCLES)
+        listOf(
+          ReportMode.LIST to ReportMode.MATRIX,
+          ReportMode.DISTANCES to ReportMode.CIRCLES,
+          ReportMode.SUMMARY to ReportMode.ISSUES,
+        )
       pairs.forEach { (leftMode, rightMode) ->
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
           listOf(leftMode, rightMode).forEach { mode ->
@@ -636,7 +763,7 @@ private fun ReportsContent(
             ) {
               Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp)) {
                 Text(
-                  text = mode.label,
+                  text = mode.label(language),
                   style = MaterialTheme.typography.labelLarge,
                   color =
                     if (selected) MaterialTheme.colorScheme.onPrimary
@@ -658,13 +785,13 @@ private fun ReportsContent(
         modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
       ) {
         SegmentChoiceButton(
-          label = "تعديل النص / واتساب",
+          label = strings["Edit text / WhatsApp"],
           selected = !showListVisualPreview,
           onClick = { showListVisualPreview = false },
           modifier = Modifier.weight(1f).testTag("list_submode_text"),
         )
         SegmentChoiceButton(
-          label = "معاينة صفحة A4",
+          label = strings["A4 page preview"],
           selected = showListVisualPreview,
           onClick = { showListVisualPreview = true },
           modifier = Modifier.weight(1f).testTag("list_submode_preview"),
@@ -681,23 +808,6 @@ private fun ReportsContent(
           onOpenFullscreen = { page -> fullscreenPage = page },
         )
       } else {
-        Row(
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-          modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-        ) {
-          SegmentChoiceButton(
-            label = "Row $row فقط",
-            selected = !fullBlockScope,
-            onClick = { fullBlockScope = false },
-            modifier = Modifier.weight(1f),
-          )
-          SegmentChoiceButton(
-            label = "كامل البلوك (R1–R3)",
-            selected = fullBlockScope,
-            onClick = { fullBlockScope = true },
-            modifier = Modifier.weight(1f),
-          )
-        }
         OutlinedTextField(
           value = editableText,
           onValueChange = { editableText = it },
@@ -715,7 +825,7 @@ private fun ReportsContent(
         ) {
           Icon(Icons.Default.Download, contentDescription = null)
           Spacer(Modifier.width(6.dp))
-          Text(if (isBusyExport) "جارٍ الحفظ..." else "حفظ PDF على الهاتف")
+          Text(strings[if (isBusyExport) "Saving…" else "Save PDF to phone"])
         }
         OutlinedButton(
           onClick = { onSavePdfViaSaf(ReportMode.LIST) },
@@ -723,7 +833,7 @@ private fun ReportsContent(
           shape = RoundedCornerShape(14.dp),
           modifier = Modifier.heightIn(min = 48.dp),
         ) {
-          Icon(Icons.Default.FolderOpen, contentDescription = "اختر مجلد")
+          Icon(Icons.Default.FolderOpen, contentDescription = strings["Choose folder"])
         }
       }
 
@@ -738,7 +848,7 @@ private fun ReportsContent(
         ) {
           Icon(Icons.Default.Image, contentDescription = null)
           Spacer(Modifier.width(6.dp))
-          Text("حفظ كصورة HD", maxLines = 1, overflow = TextOverflow.Ellipsis)
+          Text(strings["Save as HD image"], maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         OutlinedButton(
           onClick = { onShareImage(ReportMode.LIST) },
@@ -748,7 +858,7 @@ private fun ReportsContent(
         ) {
           Icon(Icons.Default.Share, contentDescription = null)
           Spacer(Modifier.width(6.dp))
-          Text("مشاركة كصورة", maxLines = 1, overflow = TextOverflow.Ellipsis)
+          Text(strings["Share as image"], maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
       }
 
@@ -760,7 +870,7 @@ private fun ReportsContent(
         colors = ButtonDefaults.buttonColors(containerColor = WhatsAppGreen, contentColor = Color.White),
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("report_whatsapp_button"),
       ) {
-        Text("إرسال على واتساب")
+        Text(strings["Send via WhatsApp"])
       }
 
       Spacer(Modifier.height(8.dp))
@@ -771,27 +881,27 @@ private fun ReportsContent(
           shape = RoundedCornerShape(14.dp),
           modifier = Modifier.weight(1f).heightIn(min = 48.dp),
         ) {
-          Text("مشاركة النص")
+          Text(strings["Share text"])
         }
         OutlinedButton(
           onClick = { onCopyText(editableText) },
           shape = RoundedCornerShape(14.dp),
           modifier = Modifier.weight(1f).heightIn(min = 48.dp),
         ) {
-          Text("نسخ")
+          Text(strings["Copy"])
         }
       }
 
       Spacer(Modifier.height(8.dp))
 
       OutlinedButton(
-        onClick = { onSaveReportToRoom(fullBlockScope, ReportMode.LIST, editableText) },
+        onClick = { onSaveReportToRoom(ReportMode.LIST, editableText) },
         shape = RoundedCornerShape(14.dp),
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("save_report_room_button"),
       ) {
         Icon(Icons.Default.BookmarkAdd, contentDescription = null)
         Spacer(Modifier.width(6.dp))
-        Text("حفظ التقرير في قاعدة البيانات المحلية")
+        Text(strings["Save report to local database"])
       }
     } else {
       // Zoomable & Pannable A4 Preview
@@ -800,6 +910,7 @@ private fun ReportsContent(
         row = row,
         block = block,
         mode = reportMode,
+        scopeLabel = null,
         isBusyPreview = isBusyPreview,
         onOpenFullscreen = { page -> fullscreenPage = page },
       )
@@ -816,11 +927,13 @@ private fun ReportsContent(
           Icon(Icons.Default.Download, contentDescription = null)
           Spacer(Modifier.width(6.dp))
           Text(
-            if (isBusyExport) "جارٍ الحفظ..."
+            if (isBusyExport) strings["Saving…"]
             else when (reportMode) {
-              ReportMode.CIRCLES -> "حفظ كشف الدوائر PDF"
-              ReportMode.DISTANCES -> "حفظ كشف المسافات PDF"
-              else -> "حفظ الكشف PDF على الهاتف"
+              ReportMode.CIRCLES -> strings["Save circle sheet PDF"]
+              ReportMode.DISTANCES -> strings["Save distance sheet PDF"]
+              ReportMode.SUMMARY -> strings["Save executive summary PDF"]
+              ReportMode.ISSUES -> strings["Save non-conformance report PDF"]
+              else -> strings["Save sheet PDF to phone"]
             }
           )
         }
@@ -830,7 +943,7 @@ private fun ReportsContent(
           shape = RoundedCornerShape(14.dp),
           modifier = Modifier.heightIn(min = 48.dp),
         ) {
-          Icon(Icons.Default.FolderOpen, contentDescription = "اختر مجلد الحفظ")
+          Icon(Icons.Default.FolderOpen, contentDescription = strings["Choose save folder"])
         }
       }
 
@@ -850,7 +963,7 @@ private fun ReportsContent(
         ) {
           Icon(Icons.Default.Image, contentDescription = null)
           Spacer(Modifier.width(6.dp))
-          Text("حفظ كصورة HD", maxLines = 1, overflow = TextOverflow.Ellipsis)
+          Text(strings["Save as HD image"], maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         OutlinedButton(
           onClick = { onShareImage(reportMode) },
@@ -860,7 +973,7 @@ private fun ReportsContent(
         ) {
           Icon(Icons.Default.Share, contentDescription = null)
           Spacer(Modifier.width(6.dp))
-          Text("مشاركة كصورة", maxLines = 1, overflow = TextOverflow.Ellipsis)
+          Text(strings["Share as image"], maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
       }
 
@@ -875,7 +988,14 @@ private fun ReportsContent(
       ) {
         Icon(Icons.Default.Share, contentDescription = null)
         Spacer(Modifier.width(6.dp))
-        Text(if (reportMode == ReportMode.CIRCLES) "مشاركة كشف الدوائر PDF" else "مشاركة الكشف PDF")
+        Text(
+          when (reportMode) {
+            ReportMode.CIRCLES -> strings["Share circle sheet PDF"]
+            ReportMode.SUMMARY -> strings["Share executive summary PDF"]
+            ReportMode.ISSUES -> strings["Share non-conformance report PDF"]
+            else -> strings["Share sheet PDF"]
+          }
+        )
       }
 
       if (reportMode == ReportMode.DISTANCES) {
@@ -886,14 +1006,14 @@ private fun ReportsContent(
             shape = RoundedCornerShape(14.dp),
             modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("report_standard_limits_button"),
           ) {
-            Text("⚙ حدود باقي الصفوف", maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(strings["⚙ Limits for other rows"], maxLines = 1, overflow = TextOverflow.Ellipsis)
           }
           OutlinedButton(
             onClick = onOpenExteriorLimits,
             shape = RoundedCornerShape(14.dp),
             modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("report_exterior_limits_button"),
           ) {
-            Text("⚙ حدود Exterior", maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(strings["⚙ Exterior limits"], maxLines = 1, overflow = TextOverflow.Ellipsis)
           }
         }
       }
@@ -904,11 +1024,20 @@ private fun ReportsContent(
     if (savedReports.isNotEmpty()) {
       val dateFmt = remember { SimpleDateFormat("dd/MM HH:mm", Locale.US) }
       Text(
-        text = "التقارير المحفوظة في قاعدة البيانات (${savedReports.size})",
+        text = strings.format("Saved reports in local database (%1\$d)", savedReports.size),
         style = MaterialTheme.typography.titleSmall,
         modifier = Modifier.padding(top = 4.dp, bottom = 6.dp),
       )
       savedReports.take(10).forEach { rep ->
+        val savedMode = ReportMode.entries.firstOrNull { it.key == rep.modeKey }
+        val savedModeLabel = savedMode?.label(language) ?: rep.modeKey
+        val savedScopeLabel = strings.format("Row %1\$d", rep.row)
+        val savedTitle = localizedAppearanceText(
+          rep.reportTitle,
+          "Mechanical pilling self 4",
+          "Mechanical pilling self 4",
+          strings,
+        )
         Surface(
           shape = RoundedCornerShape(12.dp),
           color = MaterialTheme.colorScheme.surface,
@@ -921,13 +1050,17 @@ private fun ReportsContent(
           ) {
             Column(modifier = Modifier.weight(1f)) {
               Text(
-                text = "${rep.reportTitle} · ${rep.block} (${rep.scopeLabel})",
+                text = "$savedTitle · ${rep.block} ($savedScopeLabel) · $savedModeLabel",
                 style = MaterialTheme.typography.labelMedium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
               )
               Text(
-                text = "${rep.noteCount} نقطة · ${dateFmt.format(Date(rep.createdAt))}",
+                text = strings.format(
+                  "%1\$d points · %2\$s",
+                  rep.noteCount,
+                  dateFmt.format(Date(rep.createdAt)),
+                ),
                 style = MaterialTheme.typography.bodySmall,
                 color = ext.mutedText,
                 maxLines = 1,
@@ -940,13 +1073,13 @@ private fun ReportsContent(
                 editableText = rep.reportText
               },
             ) {
-              Icon(Icons.Default.FolderOpen, contentDescription = "عرض التقرير", tint = StatusOkGreen)
+              Icon(Icons.Default.FolderOpen, contentDescription = strings["View report"], tint = StatusOkGreen)
             }
             IconButton(onClick = { onShareText(rep.reportText) }) {
-              Icon(Icons.Default.Share, contentDescription = "مشاركة التقرير")
+              Icon(Icons.Default.Share, contentDescription = strings["Share report"])
             }
             IconButton(onClick = { onDeleteSavedReport(rep.id) }) {
-              Icon(Icons.Default.Delete, contentDescription = "حذف التقرير", tint = StatusBadRed)
+              Icon(Icons.Default.Delete, contentDescription = strings["Delete report"], tint = StatusBadRed)
             }
           }
         }
@@ -954,36 +1087,43 @@ private fun ReportsContent(
       Spacer(Modifier.height(6.dp))
     }
 
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-      OutlinedButton(
-        onClick = {
-          if (!wipeArmed) {
-            wipeArmed = true
-          } else {
-            wipeArmed = false
-            onWipeRow()
+    if (canWipeRow || showCloseButton) {
+      Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+        if (canWipeRow) {
+          OutlinedButton(
+            onClick = {
+              if (!wipeArmed) {
+                wipeArmed = true
+              } else {
+                wipeArmed = false
+                onWipeRow()
+              }
+            },
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.dp, StatusBadRed),
+            colors =
+              if (wipeArmed) {
+                ButtonDefaults.outlinedButtonColors(containerColor = StatusBadRed, contentColor = Color.White)
+              } else {
+                ButtonDefaults.outlinedButtonColors(contentColor = StatusBadRed)
+              },
+            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+          ) {
+            Text(
+              if (wipeArmed) strings["Tap again to confirm"]
+              else strings.format("Clear data for Row %1\$d", row)
+            )
           }
-        },
-        shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.dp, StatusBadRed),
-        colors =
-          if (wipeArmed) {
-            ButtonDefaults.outlinedButtonColors(containerColor = StatusBadRed, contentColor = Color.White)
-          } else {
-            ButtonDefaults.outlinedButtonColors(contentColor = StatusBadRed)
-          },
-        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-      ) {
-        Text(if (wipeArmed) "اضغط مرة أخرى للتأكيد" else "مسح بيانات Row $row")
-      }
+        }
 
-      if (showCloseButton) {
-        OutlinedButton(
-          onClick = onDismiss,
-          shape = RoundedCornerShape(14.dp),
-          modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-        ) {
-          Text("إغلاق")
+        if (showCloseButton) {
+          OutlinedButton(
+            onClick = onDismiss,
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+          ) {
+            Text(strings["Close"])
+          }
         }
       }
     }
@@ -996,6 +1136,7 @@ private fun ReportsContent(
       block = block,
       row = row,
       mode = reportMode,
+      scopeLabel = null,
       isBusyExport = isBusyExport,
       onSavePdf = { onSavePdfToPhone(reportMode) },
       onSaveImage = { onSaveImageToPhone(reportMode) },

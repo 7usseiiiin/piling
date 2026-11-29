@@ -42,6 +42,9 @@ data class BackupPayload(
   val autoMoveComments: Boolean? = null,
   val autoAdjustOnSave: Boolean? = null,
   val slopeArrowFlip: Boolean? = null,
+  val visibleRows: Set<Int>? = null,
+  val visibleExteriorLines: Set<Int>? = null,
+  val tJointLines: Set<Int>? = null,
 )
 
 object PilingSerializer {
@@ -261,14 +264,17 @@ object PilingSerializer {
   fun encodeAppearance(config: ReportAppearanceConfig): String =
     encodeAppearanceObject(config).toString()
 
+  private fun normalizeOptionalLabel(raw: String?, vararg legacyDefaults: String): String =
+    raw?.trim()?.takeUnless { it in legacyDefaults }.orEmpty()
+
   private fun encodeAppearanceObject(config: ReportAppearanceConfig): JSONObject {
     val def = ReportAppearanceConfig()
     return JSONObject().apply {
       put("reportTitle", config.reportTitle.trim().ifEmpty { def.reportTitle })
-      put("dashboardTitle", config.dashboardTitle.trim().ifEmpty { def.dashboardTitle })
-      put("rowScreenTitle", config.rowScreenTitle.trim().ifEmpty { def.rowScreenTitle })
-      put("fixedSlopeLabel", config.fixedSlopeLabel.trim().ifEmpty { def.fixedSlopeLabel })
-      put("actualSlopeLabel", config.actualSlopeLabel.trim().ifEmpty { def.actualSlopeLabel })
+      put("dashboardTitle", normalizeOptionalLabel(config.dashboardTitle, "لوحة التحكم", "Dashboard"))
+      put("rowScreenTitle", normalizeOptionalLabel(config.rowScreenTitle, "شبكة الحفر", "Drilling grid"))
+      put("fixedSlopeLabel", normalizeOptionalLabel(config.fixedSlopeLabel, "ثابت", "Fixed"))
+      put("actualSlopeLabel", normalizeOptionalLabel(config.actualSlopeLabel, "فعلي", "Actual"))
       put("p6ColorHex", PilingMath.normalizeHexColor(config.p6ColorHex, def.p6ColorHex))
       put("titleColorHex", PilingMath.normalizeHexColor(config.titleColorHex, def.titleColorHex))
       put("textColorHex", PilingMath.normalizeHexColor(config.textColorHex, def.textColorHex))
@@ -291,10 +297,10 @@ object PilingSerializer {
     val def = ReportAppearanceConfig()
     return ReportAppearanceConfig(
       reportTitle = obj.optString("reportTitle", def.reportTitle).trim().ifEmpty { def.reportTitle },
-      dashboardTitle = obj.optString("dashboardTitle", def.dashboardTitle).trim().ifEmpty { def.dashboardTitle },
-      rowScreenTitle = obj.optString("rowScreenTitle", def.rowScreenTitle).trim().ifEmpty { def.rowScreenTitle },
-      fixedSlopeLabel = obj.optString("fixedSlopeLabel", def.fixedSlopeLabel).trim().ifEmpty { def.fixedSlopeLabel },
-      actualSlopeLabel = obj.optString("actualSlopeLabel", def.actualSlopeLabel).trim().ifEmpty { def.actualSlopeLabel },
+      dashboardTitle = normalizeOptionalLabel(obj.optString("dashboardTitle", ""), "لوحة التحكم", "Dashboard"),
+      rowScreenTitle = normalizeOptionalLabel(obj.optString("rowScreenTitle", ""), "شبكة الحفر", "Drilling grid"),
+      fixedSlopeLabel = normalizeOptionalLabel(obj.optString("fixedSlopeLabel", ""), "ثابت", "Fixed"),
+      actualSlopeLabel = normalizeOptionalLabel(obj.optString("actualSlopeLabel", ""), "فعلي", "Actual"),
       p6ColorHex = PilingMath.normalizeHexColor(obj.optString("p6ColorHex", ""), def.p6ColorHex),
       titleColorHex = PilingMath.normalizeHexColor(obj.optString("titleColorHex", ""), def.titleColorHex),
       textColorHex = PilingMath.normalizeHexColor(obj.optString("textColorHex", ""), def.textColorHex),
@@ -317,7 +323,7 @@ object PilingSerializer {
             put("name", ct.name.trim())
             put("symbol", ct.symbol.trim().ifEmpty { "★" }.take(2))
             put("colorHex", PilingMath.normalizeHexColor(ct.colorHex, "#0891B2"))
-            put("placeholder", ct.placeholder.trim().ifEmpty { "ملاحظة (اختياري)" })
+            put("placeholder", normalizeOptionalLabel(ct.placeholder, "ملاحظة (اختياري)", "Note (optional)"))
           }
         )
       }
@@ -348,7 +354,7 @@ object PilingSerializer {
             name = name,
             symbol = o.optString("symbol", "★").trim().ifEmpty { "★" }.take(2),
             colorHex = PilingMath.normalizeHexColor(o.optString("colorHex", ""), "#0891B2"),
-            placeholder = o.optString("placeholder", "ملاحظة (اختياري)").trim().ifEmpty { "ملاحظة (اختياري)" },
+            placeholder = normalizeOptionalLabel(o.optString("placeholder", ""), "ملاحظة (اختياري)", "Note (optional)"),
           )
         )
       }
@@ -364,7 +370,7 @@ object PilingSerializer {
     map.forEach { (k, v) ->
       val type = NoteType.fromKey(k)
       val clean = v.trim()
-      if (type != null && clean.isNotEmpty() && clean != type.arabicName) {
+      if (type != null && clean.isNotEmpty() && clean != type.arabicName && clean != type.englishName) {
         obj.put(type.key, clean)
       }
     }
@@ -387,7 +393,7 @@ object PilingSerializer {
       val k = keys.next()
       val type = NoteType.fromKey(k) ?: continue
       val v = obj.optString(k, "").trim()
-      if (v.isNotEmpty() && v != type.arabicName) {
+      if (v.isNotEmpty() && v != type.arabicName && v != type.englishName) {
         map[type.key] = v
       }
     }
@@ -482,6 +488,9 @@ object PilingSerializer {
     autoMoveComments: Boolean = true,
     autoAdjustOnSave: Boolean = true,
     slopeArrowFlip: Boolean = false,
+    visibleRows: Set<Int> = setOf(1, 2, 3),
+    visibleExteriorLines: Set<Int> = PilingConstants.ALL_EXTERIOR_LINES,
+    tJointLines: Set<Int> = emptySet(),
   ): String {
     val sdf = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US)
     sdf.timeZone = TimeZone.getTimeZone("UTC")
@@ -498,6 +507,15 @@ object PilingSerializer {
     root.put("autoMoveComments", autoMoveComments)
     root.put("autoAdjustOnSave", autoAdjustOnSave)
     root.put("slopeArrowFlip", slopeArrowFlip)
+    root.put("visibleRows", JSONArray(visibleRows.sorted()))
+    root.put(
+      "visibleExteriorLines",
+      JSONArray(visibleExteriorLines.filter { PilingConstants.isExteriorLine(it) }.sorted()),
+    )
+    root.put(
+      "tJointLines",
+      JSONArray(tJointLines.filter { it in 1..PilingConstants.LINES }.sorted()),
+    )
     if (centerByRow.isNotEmpty()) {
       root.put("centerByRow", JSONObject(encodeCenterByRow(centerByRow)))
     }
@@ -667,6 +685,29 @@ object PilingSerializer {
     val autoMoveComments = if (root.has("autoMoveComments")) root.optBoolean("autoMoveComments", true) else null
     val autoAdjustOnSave = if (root.has("autoAdjustOnSave")) root.optBoolean("autoAdjustOnSave", true) else null
     val slopeArrowFlip = if (root.has("slopeArrowFlip")) root.optBoolean("slopeArrowFlip", false) else null
+    val visibleRows =
+      root.optJSONArray("visibleRows")?.let { arr ->
+        (0 until arr.length())
+          .mapNotNull { i -> arr.optInt(i, -1).takeIf { it in 1..PilingConstants.ROWS } }
+          .toSet()
+      }
+    val visibleExteriorLines =
+      root.optJSONArray("visibleExteriorLines")?.let { arr ->
+        (0 until arr.length())
+          .mapNotNull { i -> arr.optInt(i, -1).takeIf { PilingConstants.isExteriorLine(it) } }
+          .toSet()
+      }
+        ?: if (root.has("includeExteriorLines")) {
+          if (root.optBoolean("includeExteriorLines", true)) PilingConstants.ALL_EXTERIOR_LINES
+          else emptySet()
+        } else null
+
+    val tJointLines =
+      root.optJSONArray("tJointLines")?.let { arr ->
+        (0 until arr.length())
+          .mapNotNull { i -> arr.optInt(i, -1).takeIf { it in 1..PilingConstants.LINES } }
+          .toSet()
+      }
 
     return BackupPayload(
       block = blk,
@@ -688,6 +729,9 @@ object PilingSerializer {
       autoMoveComments = autoMoveComments,
       autoAdjustOnSave = autoAdjustOnSave,
       slopeArrowFlip = slopeArrowFlip,
+      visibleRows = visibleRows,
+      visibleExteriorLines = visibleExteriorLines,
+      tJointLines = tJointLines,
     )
   }
 

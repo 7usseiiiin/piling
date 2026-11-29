@@ -17,6 +17,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Straighten
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
@@ -45,6 +47,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.example.domain.model.DistanceLimit
 import com.example.domain.model.PilingConstants
+import com.example.ui.theme.LocalAppStrings
 import com.example.ui.theme.LocalPilingColors
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -58,6 +61,7 @@ fun DistanceLimitsSheet(
 ) {
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
   val ext = LocalPilingColors.current
+  val strings = LocalAppStrings.current
   var isExteriorTab by remember(initialExterior) { mutableStateOf(initialExterior) }
 
   val stdGapCount = PilingConstants.COLS - 1 // 10 gaps (lines 4..54)
@@ -115,12 +119,10 @@ fun DistanceLimitsSheet(
           .padding(horizontal = 16.dp)
           .padding(bottom = 16.dp)
     ) {
-      Text("الحدود الثابتة للمسافات", style = MaterialTheme.typography.titleLarge)
-      Text(
-        "مسافات Exterior (الصفوف 1–3) مستقلة ولها نافذة مخصصة تختلف عن باقي الصفوف (4–54).",
-        style = MaterialTheme.typography.bodySmall,
-        color = ext.mutedText,
-        modifier = Modifier.padding(bottom = 10.dp),
+      SheetHeader(
+        icon = Icons.Default.Straighten,
+        title = strings["Fixed distance limits"],
+        subtitle = strings["Exterior distances (rows 1–3) have their own limits window, separate from the remaining rows (4–54)."],
       )
 
       // Dedicated window selector tabs: Standard (4..54) vs Exterior (1..3)
@@ -129,15 +131,15 @@ fun DistanceLimitsSheet(
         modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
       ) {
         LimitsWindowTab(
-          title = "باقي الصفوف (4–54)",
-          subtitle = "$stdConfiguredCount / $stdGapCount أزواج · السنتر P6",
+          title = strings["Other rows (4–54)"],
+          subtitle = strings.format("%1\$d / %2\$d pairs · center P6", stdConfiguredCount, stdGapCount),
           selected = !isExteriorTab,
           onClick = { isExteriorTab = false },
           modifier = Modifier.weight(1f).testTag("limits_tab_standard"),
         )
         LimitsWindowTab(
-          title = "صفوف Exterior (1–3)",
-          subtitle = "$extConfiguredCount / $extGapCount أزواج · السنتر P7",
+          title = strings["Exterior rows (1–3)"],
+          subtitle = strings.format("%1\$d / %2\$d pairs · center P7", extConfiguredCount, extGapCount),
           selected = isExteriorTab,
           onClick = { isExteriorTab = true },
           modifier = Modifier.weight(1f).testTag("limits_tab_exterior"),
@@ -146,20 +148,20 @@ fun DistanceLimitsSheet(
 
       if (isExteriorTab) {
         Surface(
-          shape = RoundedCornerShape(12.dp),
+          shape = RoundedCornerShape(14.dp),
           color = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
           border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)),
           modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
         ) {
           Column(modifier = Modifier.padding(10.dp)) {
             Text(
-              text = "نافذة حدود Exterior المخصصة (C1 – C3 · 12 بايل)",
+              text = strings["Custom Exterior limits window (C1 – C3 · 12 piles)"],
               style = MaterialTheme.typography.labelLarge,
               fontWeight = FontWeight.ExtraBold,
               color = MaterialTheme.colorScheme.primary,
             )
             Text(
-              text = "أي تعديل هنا يُطبّق على صفوف Exterior (1–3) فقط دون التأثير على باقي الصفوف.",
+              text = strings["Changes here apply only to Exterior rows (1–3), without affecting the other rows."],
               style = MaterialTheme.typography.bodySmall,
               color = ext.mutedText,
               modifier = Modifier.padding(top = 2.dp, bottom = 6.dp),
@@ -174,7 +176,7 @@ fun DistanceLimitsSheet(
               shape = RoundedCornerShape(10.dp),
               modifier = Modifier.fillMaxWidth().heightIn(min = 40.dp).testTag("limits_copy_standard_to_ext"),
             ) {
-              Text("نسخ القيم الحالية من باقي الصفوف (P1–P11)")
+              Text(strings["Copy current values from other rows (P1–P11)"])
             }
           }
         }
@@ -201,14 +203,14 @@ fun DistanceLimitsSheet(
           modifier = Modifier.fillMaxWidth(),
         ) {
           Text(
-            text = if (isExteriorTab) "كل Exterior" else "كل الصفوف",
+            text = if (isExteriorTab) strings["All Exterior"] else strings["All rows"],
             style = MaterialTheme.typography.labelLarge,
             modifier = Modifier.width(76.dp),
           )
           OutlinedTextField(
             value = activeAllMin,
             onValueChange = { if (isExteriorTab) extAllMin = it else stdAllMin = it },
-            placeholder = { Text("أدنى") },
+            placeholder = { Text(strings["Minimum"]) },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
             singleLine = true,
             modifier = Modifier.weight(1f).testTag("limits_all_min_input"),
@@ -216,7 +218,7 @@ fun DistanceLimitsSheet(
           OutlinedTextField(
             value = activeAllMax,
             onValueChange = { if (isExteriorTab) extAllMax = it else stdAllMax = it },
-            placeholder = { Text("أقصى") },
+            placeholder = { Text(strings["Maximum"]) },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
             singleLine = true,
             modifier = Modifier.weight(1f).testTag("limits_all_max_input"),
@@ -232,10 +234,13 @@ fun DistanceLimitsSheet(
               }
             }
           },
-          shape = RoundedCornerShape(12.dp),
+          shape = RoundedCornerShape(10.dp),
           modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp).testTag("limits_apply_all_button"),
         ) {
-          Text(if (isExteriorTab) "تطبيق على كل أزواج Exterior (11)" else "تطبيق على كل أزواج باقي الصفوف (10)")
+          Text(
+            if (isExteriorTab) strings["Apply to all Exterior pairs (11)"]
+            else strings["Apply to all pairs in other rows (10)"]
+          )
         }
       }
 
@@ -249,7 +254,9 @@ fun DistanceLimitsSheet(
         ) {
           CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
             Text(
-              text = if (isExteriorTab) "P$g → P${g + 1} (Ext)" else "P$g → P${g + 1}",
+              text =
+                if (isExteriorTab) strings.format("P%1\$d → P%2\$d (Ext)", g, g + 1)
+                else strings.format("P%1\$d → P%2\$d", g, g + 1),
               style = MaterialTheme.typography.labelLarge,
               color =
                 if (isExteriorTab && g == PilingConstants.COLS) MaterialTheme.colorScheme.primary
@@ -260,7 +267,7 @@ fun DistanceLimitsSheet(
           OutlinedTextField(
             value = activeMinMap[g].orEmpty(),
             onValueChange = { activeMinMap[g] = it },
-            placeholder = { Text("أدنى") },
+            placeholder = { Text(strings["Minimum"]) },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
             singleLine = true,
             modifier = Modifier.weight(1f).testTag("limit_min_${if (isExteriorTab) "ext" else "std"}_$g"),
@@ -268,7 +275,7 @@ fun DistanceLimitsSheet(
           OutlinedTextField(
             value = activeMaxMap[g].orEmpty(),
             onValueChange = { activeMaxMap[g] = it },
-            placeholder = { Text("أقصى") },
+            placeholder = { Text(strings["Maximum"]) },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
             singleLine = true,
             modifier = Modifier.weight(1f).testTag("limit_max_${if (isExteriorTab) "ext" else "std"}_$g"),
@@ -297,14 +304,14 @@ fun DistanceLimitsSheet(
           shape = RoundedCornerShape(14.dp),
           modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("limits_save_button"),
         ) {
-          Text("حفظ")
+          Text(strings["Save"])
         }
         OutlinedButton(
           onClick = onDismiss,
           shape = RoundedCornerShape(14.dp),
           modifier = Modifier.weight(1f).heightIn(min = 48.dp),
         ) {
-          Text("إغلاق")
+          Text(strings["Close"])
         }
       }
     }

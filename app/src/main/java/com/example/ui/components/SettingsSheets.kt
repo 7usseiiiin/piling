@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -15,6 +16,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Checklist
+import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.filled.Straighten
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
@@ -33,8 +39,9 @@ import androidx.compose.ui.unit.dp
 import com.example.domain.model.CustomCommentType
 import com.example.domain.model.NoteType
 import com.example.domain.model.PilingConstants
-import com.example.ui.theme.AccentTeal
-import com.example.ui.theme.AccentTealDark
+import com.example.ui.theme.AccentIndigo
+import com.example.ui.theme.AccentIndigoDark
+import com.example.ui.theme.LocalAppStrings
 import com.example.ui.theme.LocalPilingColors
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -46,6 +53,7 @@ fun CenterSettingsSheet(
 ) {
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
   val ext = LocalPilingColors.current
+  val strings = LocalAppStrings.current
   ModalBottomSheet(
     onDismissRequest = onDismiss,
     sheetState = sheetState,
@@ -59,20 +67,18 @@ fun CenterSettingsSheet(
           .padding(horizontal = 16.dp)
           .padding(bottom = 20.dp),
     ) {
-      Text("إعداد السنتر", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
-      Text(
-        "لكل صف على حدة. الافتراضي P6 للخطوط القياسية و P7 للخطوط الخارجية.",
-        style = MaterialTheme.typography.bodySmall,
-        color = ext.mutedText,
-        modifier = Modifier.padding(top = 2.dp, bottom = 12.dp),
+      SheetHeader(
+        icon = Icons.Default.MyLocation,
+        title = strings["Center settings"],
+        subtitle = strings["Set separately for each row. Default: P6 for standard lines and P7 for Exterior lines."],
       )
       for (row in 1..PilingConstants.ROWS) {
         val override = centerByRow[row]
         val currentLabel =
           when {
-            override == null -> "افتراضي (P6 / P7)"
-            override == 0 -> "بدون سنتر"
-            else -> "السنتر P$override"
+            override == null -> strings["Default (P6 / P7)"]
+            override == 0 -> strings["No center"]
+            else -> strings.format("Center P%1\$d", override)
           }
         Column(
           modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp),
@@ -84,14 +90,14 @@ fun CenterSettingsSheet(
             modifier = Modifier.fillMaxWidth(),
           ) {
             Surface(
-              shape = RoundedCornerShape(8.dp),
-              color = AccentTeal.copy(alpha = if (ext.isDark) 0.24f else 0.15f),
+              shape = RoundedCornerShape(10.dp),
+              color = AccentIndigo.copy(alpha = if (ext.isDark) 0.24f else 0.15f),
             ) {
               Text(
-                "ROW $row",
+                strings.format("Row %1\$d", row),
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.ExtraBold,
-                color = if (ext.isDark) AccentTeal else AccentTealDark,
+                color = if (ext.isDark) AccentIndigo else AccentIndigoDark,
                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
               )
             }
@@ -110,13 +116,13 @@ fun CenterSettingsSheet(
                 .testTag("center_row_${row}_options"),
           ) {
             CenterOptionChip(
-              label = "افتراضي",
+              label = strings["Default"],
               selected = override == null,
               onClick = { onSelectCenter(row, -1) },
               modifier = Modifier.testTag("center_row_${row}_default"),
             )
             CenterOptionChip(
-              label = "بدون سنتر",
+              label = strings["No center"],
               selected = override == 0,
               onClick = { onSelectCenter(row, 0) },
               modifier = Modifier.testTag("center_row_${row}_none"),
@@ -134,9 +140,10 @@ fun CenterSettingsSheet(
       }
       Button(
         onClick = onDismiss,
-        modifier = Modifier.fillMaxWidth().height(50.dp).testTag("center_settings_done"),
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp).testTag("center_settings_done"),
       ) {
-        Text("تم", fontWeight = FontWeight.ExtraBold)
+        Text(strings["Done"], fontWeight = FontWeight.ExtraBold)
       }
     }
   }
@@ -155,20 +162,20 @@ private fun CenterOptionChip(
     shape = CircleShape,
     color =
       if (selected) {
-        if (ext.isDark) AccentTeal.copy(alpha = 0.30f) else AccentTeal.copy(alpha = 0.18f)
+        if (ext.isDark) AccentIndigo.copy(alpha = 0.30f) else AccentIndigo.copy(alpha = 0.18f)
       } else {
         MaterialTheme.colorScheme.background
       },
     border =
       BorderStroke(
         if (selected) 1.5.dp else 1.dp,
-        if (selected) AccentTeal else ext.lineBorder,
+        if (selected) AccentIndigo else ext.lineBorder,
       ),
-    modifier = modifier.height(36.dp),
+    modifier = modifier.heightIn(min = 38.dp),
   ) {
     Row(
       verticalAlignment = Alignment.CenterVertically,
-      modifier = Modifier.padding(horizontal = 12.dp),
+      modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
     ) {
       Text(
         label,
@@ -193,6 +200,7 @@ fun DistanceSettingsSheet(
 ) {
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
   val ext = LocalPilingColors.current
+  val strings = LocalAppStrings.current
   ModalBottomSheet(
     onDismissRequest = onDismiss,
     sheetState = sheetState,
@@ -206,23 +214,21 @@ fun DistanceSettingsSheet(
           .padding(horizontal = 16.dp)
           .padding(bottom = 20.dp),
     ) {
-      Text("إعدادات المسافات", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
-      Text(
-        "الضبط التلقائي والكومنتات أثناء حفظ مسافات الخط.",
-        style = MaterialTheme.typography.bodySmall,
-        color = ext.mutedText,
-        modifier = Modifier.padding(top = 2.dp, bottom = 10.dp),
+      SheetHeader(
+        icon = Icons.Default.Straighten,
+        title = strings["Distance settings"],
+        subtitle = strings["Automatic adjustment and comments when saving line distances."],
       )
       SettingSwitchRow(
-        title = "الضبط التلقائي عند الحفظ",
-        subtitle = "إعادة توزيع المسافات على البايلات للوصول لأقرب حدود مسموحة.",
+        title = strings["Auto-adjust on save"],
+        subtitle = strings["Redistribute distances across piles to reach the nearest allowed limits."],
         checked = autoAdjustOnSave,
         onCheckedChange = onToggleAutoAdjust,
         testTag = "distance_auto_adjust_switch",
       )
       SettingSwitchRow(
-        title = "إدراج كومنتات التحريك تلقائيًا",
-        subtitle = "تسجيل كومنت المسافة (كم تحرّك البايل) أثناء ضبط المسافات.",
+        title = strings["Add movement comments automatically"],
+        subtitle = strings["Record a distance comment (how far the pile moved) while adjusting distances."],
         checked = autoMoveComments,
         onCheckedChange = onToggleAutoMove,
         testTag = "distance_auto_move_switch",
@@ -234,23 +240,26 @@ fun DistanceSettingsSheet(
       ) {
         OutlinedButton(
           onClick = onOpenLimits,
-          modifier = Modifier.weight(1f).testTag("open_limits_button"),
+          shape = RoundedCornerShape(14.dp),
+          modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("open_limits_button"),
         ) {
-          Text("حدود 4–54", maxLines = 1)
+          Text(strings["Limits 4–54"], maxLines = 1)
         }
         OutlinedButton(
           onClick = onOpenExteriorLimits,
-          modifier = Modifier.weight(1f).testTag("open_exterior_limits_button"),
+          shape = RoundedCornerShape(14.dp),
+          modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("open_exterior_limits_button"),
         ) {
-          Text("حدود 1–3", maxLines = 1)
+          Text(strings["Limits 1–3"], maxLines = 1)
         }
       }
       Spacer(Modifier.height(10.dp))
       Button(
         onClick = onDismiss,
-        modifier = Modifier.fillMaxWidth().height(50.dp).testTag("distance_settings_done"),
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp).testTag("distance_settings_done"),
       ) {
-        Text("تم", fontWeight = FontWeight.ExtraBold)
+        Text(strings["Done"], fontWeight = FontWeight.ExtraBold)
       }
     }
   }
@@ -269,6 +278,7 @@ fun ReportContentSheet(
 ) {
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
   val ext = LocalPilingColors.current
+  val strings = LocalAppStrings.current
   ModalBottomSheet(
     onDismissRequest = onDismiss,
     sheetState = sheetState,
@@ -282,17 +292,15 @@ fun ReportContentSheet(
           .padding(horizontal = 16.dp)
           .padding(bottom = 20.dp),
     ) {
-      Text("محتوى التقارير", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
-      Text(
-        "اختر الكومنتات التي تظهر في التقارير والتعليمات.",
-        style = MaterialTheme.typography.bodySmall,
-        color = ext.mutedText,
-        modifier = Modifier.padding(top = 2.dp, bottom = 10.dp),
+      SheetHeader(
+        icon = Icons.Default.Checklist,
+        title = strings["Report content"],
+        subtitle = strings["Choose the comments that appear in reports and instructions."],
       )
       NoteType.selectable.forEach { type ->
         SettingSwitchRow(
-          title = type.displayName(noteTypeTitles),
-          subtitle = type.englishName,
+          title = type.displayName(noteTypeTitles, strings.language),
+          subtitle = type.placeholder(strings.language),
           checked = type.key !in hiddenNoteKeys,
           onCheckedChange = { onToggleNote(type.key, it) },
           testTag = "report_toggle_${type.key}",
@@ -301,14 +309,14 @@ fun ReportContentSheet(
       if (customCommentTypes.isNotEmpty()) {
         Spacer(Modifier.height(8.dp))
         Text(
-          "كومنتات مخصصة",
+          strings["Custom comments"],
           style = MaterialTheme.typography.titleSmall,
           fontWeight = FontWeight.ExtraBold,
         )
         customCommentTypes.forEach { ct ->
           SettingSwitchRow(
             title = ct.name,
-            subtitle = ct.symbol,
+            subtitle = ct.placeholder(strings.language),
             checked = ct.id !in hiddenCustomIds,
             onCheckedChange = { onToggleCustom(ct.id, it) },
             testTag = "report_toggle_custom_${ct.id}",
@@ -318,9 +326,233 @@ fun ReportContentSheet(
       Spacer(Modifier.height(10.dp))
       Button(
         onClick = onDismiss,
-        modifier = Modifier.fillMaxWidth().height(50.dp).testTag("report_content_done"),
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp).testTag("report_content_done"),
       ) {
-        Text("تم", fontWeight = FontWeight.ExtraBold)
+        Text(strings["Done"], fontWeight = FontWeight.ExtraBold)
+      }
+    }
+  }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun VisibleRowsSheet(
+  visibleRows: Set<Int>,
+  onToggleRow: (row: Int, visible: Boolean) -> Unit,
+  onShowAll: () -> Unit,
+  onHideAll: () -> Unit,
+  onDismiss: () -> Unit,
+) {
+  val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+  val ext = LocalPilingColors.current
+  val strings = LocalAppStrings.current
+  ModalBottomSheet(
+    onDismissRequest = onDismiss,
+    sheetState = sheetState,
+    containerColor = MaterialTheme.colorScheme.surface,
+  ) {
+    Column(
+      modifier =
+        Modifier.fillMaxWidth()
+          .verticalScroll(rememberScrollState())
+          .navigationBarsPadding()
+          .padding(horizontal = 16.dp)
+          .padding(bottom = 20.dp),
+    ) {
+      SheetHeader(
+        icon = Icons.Default.Visibility,
+        title = strings["Visible rows"],
+        subtitle = strings["Choose the rows shown in screens and reports. Data from hidden rows is kept."],
+      )
+      for (row in 1..PilingConstants.ROWS) {
+        SettingSwitchRow(
+          title = strings.format("Row %1\$d", row),
+          subtitle = if (row in visibleRows) strings["Visible in screens and reports"] else strings["Hidden"],
+          checked = row in visibleRows,
+          onCheckedChange = { onToggleRow(row, it) },
+          testTag = "visible_row_${row}_switch",
+        )
+      }
+      Spacer(Modifier.height(10.dp))
+      Row(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.fillMaxWidth(),
+      ) {
+        OutlinedButton(
+          onClick = onShowAll,
+          shape = RoundedCornerShape(14.dp),
+          modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("visible_rows_show_all"),
+        ) {
+          Text(strings["Show all"], fontWeight = FontWeight.ExtraBold)
+        }
+        OutlinedButton(
+          onClick = onHideAll,
+          shape = RoundedCornerShape(14.dp),
+          modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("visible_rows_hide_all"),
+        ) {
+          Text(strings["Hide all"], fontWeight = FontWeight.ExtraBold)
+        }
+      }
+      Spacer(Modifier.height(8.dp))
+      Button(
+        onClick = onDismiss,
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp).testTag("visible_rows_done"),
+      ) {
+        Text(strings["Done"], fontWeight = FontWeight.ExtraBold)
+      }
+    }
+  }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ExteriorLinesSheet(
+  linePrefix: String,
+  visibleExteriorLines: Set<Int>,
+  onToggleLine: (line: Int, visible: Boolean) -> Unit,
+  onShowAll: () -> Unit,
+  onHideAll: () -> Unit,
+  onDismiss: () -> Unit,
+) {
+  val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+  val strings = LocalAppStrings.current
+  val allVisible = visibleExteriorLines.containsAll(PilingConstants.ALL_EXTERIOR_LINES)
+  val allHidden = visibleExteriorLines.isEmpty()
+  ModalBottomSheet(
+    onDismissRequest = onDismiss,
+    sheetState = sheetState,
+    containerColor = MaterialTheme.colorScheme.surface,
+    modifier = Modifier.testTag("exterior_lines_sheet"),
+  ) {
+    Column(
+      modifier =
+        Modifier.fillMaxWidth()
+          .verticalScroll(rememberScrollState())
+          .navigationBarsPadding()
+          .padding(horizontal = 16.dp)
+          .padding(bottom = 20.dp),
+    ) {
+      SheetHeader(
+        icon = Icons.Default.Visibility,
+        title = strings["Show lines"],
+        subtitle = strings["Choose the drilling lines shown in screens and reports. Hidden line data is not deleted."],
+      )
+      for (line in PilingConstants.ALL_EXTERIOR_LINES) {
+        SettingSwitchRow(
+          title = "$linePrefix$line",
+          subtitle = if (line in visibleExteriorLines) strings["Visible · 12 piles"] else strings["Hidden · data kept"],
+          checked = line in visibleExteriorLines,
+          onCheckedChange = { onToggleLine(line, it) },
+          testTag = "exterior_line_${line}_switch",
+        )
+      }
+      Spacer(Modifier.height(10.dp))
+      Row(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.fillMaxWidth(),
+      ) {
+        OutlinedButton(
+          onClick = onHideAll,
+          enabled = !allHidden,
+          shape = RoundedCornerShape(14.dp),
+          modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("hide_all_exterior_lines_button"),
+        ) {
+          Text(strings["Hide all"], maxLines = 1)
+        }
+        Button(
+          onClick = onShowAll,
+          enabled = !allVisible,
+          shape = RoundedCornerShape(14.dp),
+          modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("show_all_exterior_lines_button"),
+        ) {
+          Text(strings["Show all"], maxLines = 1)
+        }
+      }
+      Spacer(Modifier.height(10.dp))
+      Button(
+        onClick = onDismiss,
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp).testTag("exterior_lines_done"),
+      ) {
+        Text(strings["Done"], fontWeight = FontWeight.ExtraBold)
+      }
+    }
+  }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun TJointLinesSheet(
+  linePrefix: String,
+  tJointLines: Set<Int>,
+  onToggleLine: (line: Int, selected: Boolean) -> Unit,
+  onSelectAll: () -> Unit,
+  onClearAll: () -> Unit,
+  onDismiss: () -> Unit,
+) {
+  val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+  val strings = LocalAppStrings.current
+  val allSelected = (1..PilingConstants.LINES).all { it in tJointLines }
+  ModalBottomSheet(
+    onDismissRequest = onDismiss,
+    sheetState = sheetState,
+    containerColor = MaterialTheme.colorScheme.surface,
+    modifier = Modifier.testTag("t_joint_lines_sheet"),
+  ) {
+    Column(
+      modifier =
+        Modifier.fillMaxWidth()
+          .verticalScroll(rememberScrollState())
+          .navigationBarsPadding()
+          .padding(horizontal = 16.dp)
+          .padding(bottom = 20.dp),
+    ) {
+      SheetHeader(
+        icon = Icons.Default.Straighten,
+        title = strings["T-Jointing lines"],
+        subtitle =
+          strings["Choose the lines with T-jointing. They will be marked in the grid and reports."],
+      )
+      for (line in 1..PilingConstants.LINES) {
+        SettingSwitchRow(
+          title = "$linePrefix$line",
+          subtitle = if (line in tJointLines) strings["T-Jointing"] else strings["Not selected"],
+          checked = line in tJointLines,
+          onCheckedChange = { onToggleLine(line, it) },
+          testTag = "t_joint_line_${line}_switch",
+        )
+      }
+      Spacer(Modifier.height(10.dp))
+      Row(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.fillMaxWidth(),
+      ) {
+        OutlinedButton(
+          onClick = onClearAll,
+          enabled = tJointLines.isNotEmpty(),
+          shape = RoundedCornerShape(14.dp),
+          modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("clear_all_t_joint_lines_button"),
+        ) {
+          Text(strings["Clear all"], maxLines = 1)
+        }
+        Button(
+          onClick = onSelectAll,
+          enabled = !allSelected,
+          shape = RoundedCornerShape(14.dp),
+          modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("select_all_t_joint_lines_button"),
+        ) {
+          Text(strings["Select all"], maxLines = 1)
+        }
+      }
+      Spacer(Modifier.height(8.dp))
+      Button(
+        onClick = onDismiss,
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp).testTag("t_joint_lines_done"),
+      ) {
+        Text(strings["Done"], fontWeight = FontWeight.ExtraBold)
       }
     }
   }

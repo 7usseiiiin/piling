@@ -1,22 +1,69 @@
 <div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://ai.google.dev/static/site-assets/images/share-ais-513315318.png" />
+<img width="1200" height="475" alt="PilingNotes" src="https://ai.google.dev/static/site-assets/images/share-ais-513315318.png" />
 </div>
 
-# Run and deploy your AI Studio app
+# ملاحظات الحفر — PilingNotes
 
-This contains everything you need to run your app locally.
+تطبيق ميداني عربي (RTL) لتسجيل ملاحظات الخوازيق والمسافات وميل الحفر في مشاريع الطاقة الشمسية، مع تخزين محلي كامل (Room + DataStore) وتقارير PDF وExcel.
 
-View your app in AI Studio: https://ai.studio/apps/5d2db0f0-819c-4db8-93ec-a0c825c42686
+- الحزمة: `com.aistudio.pilingnotes.kqvxmr`
+- الحد الأدنى: Android 7.0 (API 24) — الهدف: API 36
+- الواجهة: Jetpack Compose (Material 3)، بدون أي اتصال بالشبكة
+- `applicationId` و`namespace` مختلفان (`com.example`) — لا تغيّرهما بعد أول نشر
 
-## Run Locally
+## المتطلبات
 
-**Prerequisites:**  [Android Studio](https://developer.android.com/studio)
+- JDK 17 (تم اختبار البناء عليه)
+- Android SDK مع Platform `android-36.1` (يُثبَّت تلقائيًا عند أول بناء) و Build-Tools 36
+- لا حاجة لـ Gemini أو أي مفتاح API: التطبيق يعمل محليًا بالكامل
 
+## البناء
 
-1. Open Android Studio
-2. Select **Open** and choose the directory containing this project
-3. Allow Android Studio to fix any incompatibilities as it imports the project.
-4. Create a file named `.env` in the project directory and set `GEMINI_API_KEY` in that file to your Gemini API key (see `.env.example` for an example)
-5. Remove this line from the app's `build.gradle.kts` file: `signingConfig = signingConfigs.getByName("debugConfig")`
-6. Run the app on an emulator or physical device
-7. If you have already published your app in AI Studio, please [request upload key reset](https://support.google.com/googleplay/android-developer/answer/9842756#zippy=%2Crequest-an-upload-key-reset) in Google Play Console.
+```bash
+# Windows
+gradlew.bat :app:assembleDebug
+
+# Linux / macOS
+./gradlew :app:assembleDebug
+```
+
+> **مهم (أجهزة بغة عربية):** أضف `-Duser.language=en -Duser.country=US` إلى `org.gradle.jvmargs`
+> (موجودة بالفعل في `gradle.properties`). بدونها يولّد Room/KSP أرقامًا عربية داخل الكود
+> المولَّد فيفشل الترجمة.
+
+الاختبارات:
+
+```bash
+gradlew.bat :app:testDebugUnitTest
+```
+
+تتطلب اختبارات Robolectric `@Config(sdk = [36])` إصدار JDK 21 أو أحدث؛ إن كنت على JDK 17
+غيّر الـ SDK إلى 35 في `PilingCoreTest`.
+
+## التوقيع (Release)
+
+يقرأ المشروع التوقيع من متغيرات البيئة:
+
+| المتغير | القيمة |
+|---|---|
+| `KEYSTORE_PATH` | مسار ملف `.jks` (الافتراضي `my-upload-key.jks` في الجذر) |
+| `STORE_PASSWORD` | كلمة مرور المخزن |
+| `KEY_PASSWORD` | كلمة مرور المفتاح |
+
+Alias المفتاح: `upload`. ملف `debug.keystore` موجود للتطوير فقط ولا يجب استبداله بعد النشر
+(تحديثات AI Studio تعتمد على ثبات مفتاح الديبج).
+
+**لا تحذف** أسطر `signingConfig` في `app/build.gradle.kts`؛ حذفها يقطع سلسلة تحديث التطبيق.
+
+## البنية
+
+```
+app/src/main/java/com/example/
+├── data/local/     Room entities + DAO + repository + serialization + preferences
+├── data/export/    PDF/PNG reports, spreadsheet import/codec, storage (SAF/MediaStore)
+├── domain/model/   PilingMath (geometry + DP solver), models, defaults
+├── ui/             PilingViewModel + Compose screens/sheets
+└── ui/theme/       colors, typography, Arabic/English strings
+```
+
+البيانات محلية بالكامل: قاعدة `piling_notes.db`، إعدادات في DataStore، وتصدير عند طلب المستخدم.

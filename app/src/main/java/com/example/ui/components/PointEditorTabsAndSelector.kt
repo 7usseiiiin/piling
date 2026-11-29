@@ -43,9 +43,10 @@ import com.example.domain.model.PilingConstants
 import com.example.domain.model.PilingMath
 import com.example.domain.model.SiteDirections
 import com.example.ui.theme.HandoverGreen
+import com.example.ui.theme.LocalAppStrings
 import com.example.ui.theme.LocalPilingColors
-import com.example.ui.theme.AccentTeal
-import com.example.ui.theme.AccentTealDark
+import com.example.ui.theme.AccentIndigo
+import com.example.ui.theme.AccentIndigoDark
 
 enum class PointEditorTab {
   COMMENTS,
@@ -61,6 +62,7 @@ fun PointEditorTabsBar(
   instructionsCount: Int = 0,
 ) {
   val ext = LocalPilingColors.current
+  val strings = LocalAppStrings.current
   val currentOnSelectTab by rememberUpdatedState(onSelectTab)
   Surface(
     shape = RoundedCornerShape(14.dp),
@@ -73,7 +75,7 @@ fun PointEditorTabsBar(
       modifier = Modifier.fillMaxWidth().padding(4.dp),
     ) {
       PointEditorTabButton(
-        label = "الكومنتات",
+        label = strings["Comments"],
         icon = Icons.Default.Edit,
         selected = activeTab == PointEditorTab.COMMENTS,
         onClick = { currentOnSelectTab(PointEditorTab.COMMENTS) },
@@ -81,7 +83,7 @@ fun PointEditorTabsBar(
         modifier = Modifier.weight(1f),
       )
       PointEditorTabButton(
-        label = "المسافات",
+        label = strings["Distances"],
         icon = Icons.Default.Straighten,
         selected = activeTab == PointEditorTab.DISTANCES,
         onClick = { currentOnSelectTab(PointEditorTab.DISTANCES) },
@@ -89,7 +91,7 @@ fun PointEditorTabsBar(
         modifier = Modifier.weight(1f),
       )
       PointEditorTabButton(
-        label = if (instructionsCount > 0) "التعليمات ($instructionsCount)" else "التعليمات",
+        label = if (instructionsCount > 0) strings.format("Instructions (%1\$d)", instructionsCount) else strings["Instructions"],
         icon = Icons.AutoMirrored.Filled.ListAlt,
         selected = activeTab == PointEditorTab.INSTRUCTIONS,
         onClick = { currentOnSelectTab(PointEditorTab.INSTRUCTIONS) },
@@ -112,7 +114,7 @@ private fun PointEditorTabButton(
   val ext = LocalPilingColors.current
   Surface(
     onClick = onClick,
-    shape = RoundedCornerShape(11.dp),
+    shape = RoundedCornerShape(10.dp),
     color =
       if (selected) MaterialTheme.colorScheme.primary
       else Color.Transparent,
@@ -157,6 +159,7 @@ fun InlineLinePilesSelector(
   implicitHandoverCols: Set<Int> = emptySet(),
 ) {
   val ext = LocalPilingColors.current
+  val strings = LocalAppStrings.current
   val currentOnSelectCol by rememberUpdatedState(onSelectCol)
   val colsCount = PilingConstants.colsForLine(line)
   val isExterior = PilingConstants.isExteriorLine(line)
@@ -175,15 +178,20 @@ fun InlineLinePilesSelector(
         modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
       ) {
         Text(
-          text = "بايلات $linePrefix$line" + (if (isExterior) " (Exterior)" else ""),
+          text = strings.format(
+            "Piles %1\$s%2\$d%3\$s",
+            linePrefix,
+            line,
+            if (isExterior) " (${strings["Exterior"]})" else "",
+          ),
           style = MaterialTheme.typography.labelMedium,
           color = ext.mutedText,
           fontWeight = FontWeight.SemiBold,
         )
         Text(
           text =
-            if (centerCol > 0) "السنتر P$centerCol"
-            else "بدون سنتر",
+            if (centerCol > 0) strings.format("Center P%1\$d", centerCol)
+            else strings["No center"],
           style = MaterialTheme.typography.labelSmall,
           color = ext.mutedText,
         )
@@ -220,7 +228,7 @@ fun InlineLinePilesSelector(
                   val containerBg =
                     when {
                       isSelected -> MaterialTheme.colorScheme.primaryContainer
-                      isCenter -> AccentTeal.copy(alpha = 0.14f)
+                      isCenter -> AccentIndigo.copy(alpha = 0.14f)
                       isImplicitOk -> HandoverGreen.copy(alpha = 0.10f)
                       dotColors.isNotEmpty() -> MaterialTheme.colorScheme.surface
                       else -> MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)
@@ -228,7 +236,7 @@ fun InlineLinePilesSelector(
                   val borderColor =
                     when {
                       isSelected -> MaterialTheme.colorScheme.primary
-                      isCenter -> AccentTealDark
+                      isCenter -> AccentIndigoDark
                       isImplicitOk -> HandoverGreen.copy(alpha = 0.7f)
                       dotColors.isNotEmpty() -> dotColors.first().copy(alpha = 0.7f)
                       else -> ext.lineBorder
@@ -252,7 +260,7 @@ fun InlineLinePilesSelector(
                         color =
                           when {
                             isSelected -> MaterialTheme.colorScheme.onPrimaryContainer
-                            isCenter -> AccentTealDark
+                            isCenter -> AccentIndigoDark
                             isImplicitOk -> HandoverGreen
                             else -> MaterialTheme.colorScheme.onSurface
                           },

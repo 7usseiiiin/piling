@@ -1,10 +1,12 @@
 package com.example.data.local
 
 import android.content.Context
+import androidx.datastore.core.CorruptionException
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -12,11 +14,14 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.example.domain.model.AppSettings
 import com.example.domain.model.CustomCommentType
 import com.example.domain.model.DistanceLimit
+import com.example.domain.model.PilingConstants
 import com.example.domain.model.PilingMath
 import com.example.domain.model.ReportAppearanceConfig
 import com.example.domain.model.SiteDirections
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
+import java.io.IOException
 
 private val Context.pilingPrefsDataStore: DataStore<Preferences> by
   preferencesDataStore(name = "piling_prefs")
@@ -48,18 +53,48 @@ class PreferencesStore(private val context: Context) {
     val AUTO_MOVE_COMMENTS = booleanPreferencesKey("auto_move_comments")
     val AUTO_ADJUST_ON_SAVE = booleanPreferencesKey("auto_adjust_on_save")
     val SLOPE_ARROW_FLIP = booleanPreferencesKey("slope_arrow_flip")
+    val VISIBLE_ROWS_JSON = stringPreferencesKey("visible_rows_json")
+    val VISIBLE_EXTERIOR_LINES_JSON = stringPreferencesKey("visible_exterior_lines_json")
+    val T_JOINT_LINES_JSON = stringPreferencesKey("t_joint_lines_json")
+    val INCLUDE_EXTERIOR_LINES = booleanPreferencesKey("include_exterior_lines")
   }
 
   val settingsFlow: Flow<AppSettings> =
-    context.pilingPrefsDataStore.data.map { prefs ->
+    context.pilingPrefsDataStore.data
+      .catch { error ->
+        if (error is IOException || error is CorruptionException) emit(emptyPreferences())
+        else throw error
+      }
+      .map { prefs ->
+      val storedVisibleRows =
+        PilingSerializer.decodeStringSet(prefs[Keys.VISIBLE_ROWS_JSON])
+          .mapNotNull { it.toIntOrNull() }
+          .filter { it in 1..3 }
+          .toSet()
+          .ifEmpty { setOf(1, 2, 3) }
+      val storedActiveRow =
+        (prefs[Keys.ACTIVE_ROW] ?: 1).coerceIn(1, 3).let {
+          if (it in storedVisibleRows) it else storedVisibleRows.min()
+        }
+      val storedVisibleExteriorLines =
+        if (prefs[Keys.VISIBLE_EXTERIOR_LINES_JSON] != null) {
+          PilingSerializer.decodeStringSet(prefs[Keys.VISIBLE_EXTERIOR_LINES_JSON])
+            .mapNotNull { it.toIntOrNull() }
+            .filter { PilingConstants.isExteriorLine(it) }
+            .toSet()
+        } else if (prefs[Keys.INCLUDE_EXTERIOR_LINES] == false) {
+          emptySet()
+        } else {
+          PilingConstants.ALL_EXTERIOR_LINES
+        }
       AppSettings(
         activeBlock = prefs[Keys.ACTIVE_BLOCK] ?: "B1",
-        activeRow = (prefs[Keys.ACTIVE_ROW] ?: 1).coerceIn(1, 3),
+        activeRow = storedActiveRow,
         fieldMode = prefs[Keys.FIELD_MODE] ?: false,
         themeMode = prefs[Keys.THEME_MODE] ?: "system",
         distanceLimits = PilingSerializer.decodeLimits(prefs[Keys.LIMITS_JSON]),
         exteriorDistanceLimits = PilingSerializer.decodeLimits(prefs[Keys.EXTERIOR_LIMITS_JSON]),
-        autoPhoneStorage = prefs[Keys.AUTO_PHONE_STORAGE] ?: true,
+        autoPhoneStorage = prefs[Keys.AUTO_PHONE_STORAGE] ?: false,
         storageTreeUri = prefs[Keys.STORAGE_TREE_URI] ?: "",
         storagePromptDismissed = prefs[Keys.STORAGE_PROMPT_DISMISSED] ?: false,
         lastAutoSaveAt = prefs[Keys.LAST_AUTO_SAVE_AT] ?: 0L,
@@ -80,11 +115,19 @@ class PreferencesStore(private val context: Context) {
         autoMoveComments = prefs[Keys.AUTO_MOVE_COMMENTS] ?: true,
         autoAdjustOnSave = prefs[Keys.AUTO_ADJUST_ON_SAVE] ?: true,
         slopeArrowFlip = prefs[Keys.SLOPE_ARROW_FLIP] ?: false,
+        visibleRows = storedVisibleRows,
+        visibleExteriorLines = storedVisibleExteriorLines,
+        tJointLines =
+          PilingSerializer.decodeStringSet(prefs[Keys.T_JOINT_LINES_JSON])
+            .mapNotNull { it.toIntOrNull() }
+            .filter { it in 1..PilingConstants.LINES }
+            .toSet(),
       )
     }
 
   suspend fun setActiveBlock(block: String) {
-    context.pilingPrefsDataStore.edit { it[Keys.ACTIVE_BLOCK] = block }
+    val safe = block.trim().ifBlank { "B1" }
+    context.pilingPrefsDataStore.edit { it[Keys.ACTIVE_BLOCK] = safe }
   }
 
   suspend fun setActiveRow(row: Int) {
@@ -96,7 +139,8 @@ class PreferencesStore(private val context: Context) {
   }
 
   suspend fun setThemeMode(mode: String) {
-    context.pilingPrefsDataStore.edit { it[Keys.THEME_MODE] = mode }
+    val safe = if (mode == "light" || mode == "dark") mode else "system"
+    context.pilingPrefsDataStore.edit { it[Keys.THEME_MODE] = safe }
   }
 
   suspend fun setDistanceLimits(limits: Map<Int, DistanceLimit>) {
@@ -199,5 +243,27 @@ class PreferencesStore(private val context: Context) {
 
   suspend fun setSlopeArrowFlip(enabled: Boolean) {
     context.pilingPrefsDataStore.edit { it[Keys.SLOPE_ARROW_FLIP] = enabled }
+  }
+
+  suspend fun setVisibleRows(rows: Set<Int>) {
+    context.pilingPrefsDataStore.edit {
+      it[Keys.VISIBLE_ROWS_JSON] = PilingSerializer.encodeStringSet(rows.map { r -> r.toString() }.toSet())
+    }
+  }
+
+  suspend fun setVisibleExteriorLines(lines: Set<Int>) {
+    val safeLines = lines.filter { PilingConstants.isExteriorLine(it) }.toSet()
+    context.pilingPrefsDataStore.edit {
+      it[Keys.VISIBLE_EXTERIOR_LINES_JSON] =
+        PilingSerializer.encodeStringSet(safeLines.map { line -> line.toString() }.toSet())
+    }
+  }
+
+  suspend fun setTJointLines(lines: Set<Int>) {
+    val safeLines = lines.filter { it in 1..PilingConstants.LINES }.toSet()
+    context.pilingPrefsDataStore.edit {
+      it[Keys.T_JOINT_LINES_JSON] =
+        PilingSerializer.encodeStringSet(safeLines.map { line -> line.toString() }.toSet())
+    }
   }
 }

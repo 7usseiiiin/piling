@@ -2,4 +2,6 @@
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
     <cache-path name="shared_reports" path="reports/" />
     <files-path name="saved_files" path="exports/" />
+    <external-path name="legacy_pictures" path="Pictures/PilingNotes/" />
+    <external-path name="legacy_downloads" path="Download/PilingNotes/" />
 </paths>

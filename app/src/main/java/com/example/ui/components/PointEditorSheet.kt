@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -25,10 +26,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -42,6 +47,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -76,11 +82,13 @@ import com.example.domain.model.PointCoord
 import com.example.domain.model.SiteDirections
 import com.example.domain.model.SlopeRowData
 import com.example.ui.theme.DthOrange
+import com.example.ui.theme.LocalAppStrings
 import com.example.ui.theme.LocalPilingColors
 import com.example.ui.theme.StatusBadRed
 import com.example.ui.theme.StatusOkGreen
-import java.util.Locale
 import kotlinx.coroutines.delay
+
+private const val LEGACY_ALIGNMENT_SAME_DIRECTION = "نفس الاتجاه"
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -120,6 +128,7 @@ fun PointEditorSheet(
   onNavigateLine: (Int) -> Unit = {},
 ) {
   val ext = LocalPilingColors.current
+  val strings = LocalAppStrings.current
 
   var localCoord by remember(coord) { mutableStateOf(coord) }
   val effectiveCoord = localCoord
@@ -160,6 +169,7 @@ fun PointEditorSheet(
   var draftGapsDirty by remember { mutableStateOf(false) }
 
   var showAddCustomDialog by remember { mutableStateOf(false) }
+  var showDiscardConfirm by remember { mutableStateOf(false) }
   var pendingSelectName by remember { mutableStateOf<String?>(null) }
 
   LaunchedEffect(rowCells, awaitingDistanceRefresh) {
@@ -184,11 +194,11 @@ fun PointEditorSheet(
     if (d.v.isNotBlank()) {
       val n = PilingMath.parseNum(d.v)
       if (n == null) {
-        onShowError("قيمة التحريك غير صحيحة")
+        onShowError(strings["Invalid movement value"])
         return false
       }
       if (n < 0) {
-        onShowError("اكتب مقدارًا موجبًا وحدد الاتجاه من شمال/جنوب")
+        onShowError(strings["Enter a positive amount and select a north/south direction"])
         return false
       }
     }
@@ -309,28 +319,54 @@ fun PointEditorSheet(
         noteTypeTitles = noteTypeTitles,
         siteDirections = siteDirections,
         centerCol = centerCol,
-        hiddenNoteKeys = hiddenReportNoteKeys,
-        hiddenCustomIds = hiddenReportCustomIds,
+        language = strings.language,
       )
     } else {
       emptyList()
     }
   val instructionItemsCount = lineInstructions.sumOf { it.items.size }
 
+  if (showDiscardConfirm) {
+    AlertDialog(
+      onDismissRequest = { showDiscardConfirm = false },
+      title = { Text(strings["Close point editor?"]) },
+      text = { Text(strings["Unsaved changes to this point will be discarded."]) },
+      confirmButton = {
+        TextButton(
+          onClick = {
+            showDiscardConfirm = false
+            allowDismiss = true
+            onDismiss()
+          }
+        ) {
+          Text(strings["Close without saving"])
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { showDiscardConfirm = false }) {
+          Text(strings["Continue editing"])
+        }
+      },
+    )
+  }
+
   ModalBottomSheet(
     onDismissRequest = {
       if (allowDismiss || effectiveCoord == null) {
         onDismiss()
+      } else {
+        showDiscardConfirm = true
       }
     },
     sheetState = sheetState,
-    properties = ModalBottomSheetProperties(shouldDismissOnBackPress = effectiveCoord == null),
+    properties = ModalBottomSheetProperties(shouldDismissOnBackPress = true),
     containerColor = MaterialTheme.colorScheme.surface,
   ) {
     Column(
       modifier =
         Modifier.fillMaxWidth()
           .verticalScroll(rememberScrollState())
+          .imePadding()
           .navigationBarsPadding()
           .padding(horizontal = 16.dp)
           .padding(bottom = 16.dp)
@@ -345,14 +381,19 @@ fun PointEditorSheet(
         Column(modifier = Modifier.weight(1f)) {
           Text(
             text =
-              if (effectiveCoord == null) "تطبيق على $bulkCount نقطة"
-              else "${linePrefix}${effectiveCoord.line}" + (if (isExtLine) " (Exterior)" else "") + " - P${effectiveCoord.col}" + if (isCenterPt) " (سنتر)" else "",
+              if (effectiveCoord == null) strings.format("Apply to %1\$d points", bulkCount)
+              else
+                strings.format(
+                  "%1\$s%2\$s - P%3\$d%4\$s",
+                  "${linePrefix}${effectiveCoord.line}",
+                  if (isExtLine) " (${strings["Exterior"]})" else "",
+                  effectiveCoord.col,
+                  if (isCenterPt) " (${strings["Center"]})" else "",
+                ),
             style = MaterialTheme.typography.titleLarge,
           )
           Text(
-            text =
-              if (effectiveCoord == null) "$block - Row $row"
-              else "$block - Row $row",
+            text = "$block - ${strings["Row"]} $row",
             style = MaterialTheme.typography.bodySmall,
             color = ext.mutedText,
           )
@@ -368,12 +409,24 @@ fun PointEditorSheet(
             border = BorderStroke(1.dp, ext.lineBorder),
             modifier = Modifier.heightIn(min = 44.dp).padding(end = 6.dp).testTag("editor_prev_line_button"),
           ) {
-            Text(
-              text = "السابق",
-              style = MaterialTheme.typography.labelMedium,
-              color = if (effectiveCoord.line > 1) MaterialTheme.colorScheme.onSurface else ext.mutedText,
-              modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-            )
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+            ) {
+              Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                contentDescription = null,
+                tint =
+                  if (effectiveCoord.line > 1) MaterialTheme.colorScheme.onSurface
+                  else ext.mutedText,
+                modifier = Modifier.size(18.dp),
+              )
+              Text(
+                text = strings["Previous"],
+                style = MaterialTheme.typography.labelMedium,
+                color = if (effectiveCoord.line > 1) MaterialTheme.colorScheme.onSurface else ext.mutedText,
+              )
+            }
           }
           Surface(
             onClick = {
@@ -385,12 +438,24 @@ fun PointEditorSheet(
             border = BorderStroke(1.dp, ext.lineBorder),
             modifier = Modifier.heightIn(min = 44.dp).testTag("editor_next_line_button"),
           ) {
-            Text(
-              text = "التالي",
-              style = MaterialTheme.typography.labelMedium,
-              color = if (effectiveCoord.line < PilingConstants.LINES) MaterialTheme.colorScheme.onSurface else ext.mutedText,
-              modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-            )
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+            ) {
+              Text(
+                text = strings["Next"],
+                style = MaterialTheme.typography.labelMedium,
+                color = if (effectiveCoord.line < PilingConstants.LINES) MaterialTheme.colorScheme.onSurface else ext.mutedText,
+              )
+              Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint =
+                  if (effectiveCoord.line < PilingConstants.LINES) MaterialTheme.colorScheme.onSurface
+                  else ext.mutedText,
+                modifier = Modifier.size(18.dp),
+              )
+            }
           }
         }
       }
@@ -491,10 +556,18 @@ fun PointEditorSheet(
           val baseArrow = siteDirections.northSouthArrow(if (fixedDirChar == 'S') "S" else "N")
           val fixedArrow = if (slopeArrowFlip) (if (baseArrow == "←") "→" else "←") else baseArrow
           DashedPanel {
-            Text("ميل السنتر (P${effectiveCoord.col})" + if (isExtLine) " · Exterior" else "", style = MaterialTheme.typography.labelLarge)
+            Text(
+              text =
+                strings.format(
+                  "Center slope (P%1\$d)%2\$s",
+                  effectiveCoord.col,
+                  if (isExtLine) " · ${strings["Exterior"]}" else "",
+                ),
+              style = MaterialTheme.typography.labelLarge,
+            )
             if (fixedVal != null) {
               Text(
-                text = "الميل الثابت: $fixedArrow${String.format(Locale.US, "%.2f", fixedVal)}°",
+                text = strings.format("Fixed slope: %1\$s%2\$.2f°", fixedArrow, fixedVal),
                 style = MaterialTheme.typography.bodySmall,
                 color = ext.mutedText,
                 modifier = Modifier.padding(top = 2.dp, bottom = 6.dp),
@@ -505,14 +578,14 @@ fun PointEditorSheet(
             OutlinedTextField(
               value = actualSlope.v,
               onValueChange = { actualSlope = actualSlope.copy(v = it) },
-              label = { Text("الدرجة الفعلية (مثال 89.60)") },
+              label = { Text(strings["Actual degree (example 89.60)"]) },
               keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
               singleLine = true,
               modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
               SegmentChoiceButton(
-                label = "مطابق",
+                label = strings["Matching"],
                 selected = actualSlope.rel == "same",
                 onClick = {
                   actualSlope = actualSlope.copy(rel = if (actualSlope.rel == "same") "" else "same")
@@ -520,7 +593,7 @@ fun PointEditorSheet(
                 modifier = Modifier.weight(1f),
               )
               SegmentChoiceButton(
-                label = "معكوس",
+                label = strings["Reversed"],
                 selected = actualSlope.rel == "opp",
                 onClick = {
                   actualSlope = actualSlope.copy(rel = if (actualSlope.rel == "opp") "" else "opp")
@@ -571,7 +644,7 @@ fun PointEditorSheet(
               Box(modifier = Modifier.size(14.dp).clip(CircleShape).background(type.color))
               Spacer(Modifier.width(10.dp))
               Text(
-                text = type.displayName(noteTypeTitles),
+                text = type.displayName(noteTypeTitles, strings.language),
                 style = MaterialTheme.typography.labelLarge,
                 modifier = Modifier.weight(1f),
               )
@@ -607,7 +680,7 @@ fun PointEditorSheet(
                     NoteType.AUGER, NoteType.DTH, NoteType.DIST, NoteType.ALIGNMENT -> notes
                   }
               },
-              placeholder = { Text(type.placeholder, style = MaterialTheme.typography.bodySmall) },
+              placeholder = { Text(type.placeholder(strings.language), style = MaterialTheme.typography.bodySmall) },
               keyboardOptions =
                 KeyboardOptions(
                   keyboardType =
@@ -630,7 +703,7 @@ fun PointEditorSheet(
           val eastArrow = siteDirections.eastWestArrow("E")
           DashedPanel {
             Text(
-              text = "اتجاه تحريك الألاينمنت:",
+              text = strings["Alignment movement direction:"],
               style = MaterialTheme.typography.bodySmall,
               color = ext.mutedText,
               modifier = Modifier.padding(bottom = 8.dp),
@@ -640,7 +713,12 @@ fun PointEditorSheet(
               modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
             ) {
               SegmentChoiceButton(
-                label = "$westArrow تحريك للغرب",
+                label =
+                  strings.format(
+                    "%1\$s move %2\$s",
+                    westArrow,
+                    siteDirections.dirLabel("W", strings.language),
+                  ),
                 selected = currentDir == "W",
                 onClick = {
                   val nextDir = if (currentDir == "W") "" else "W"
@@ -652,7 +730,12 @@ fun PointEditorSheet(
                 modifier = Modifier.weight(1f).testTag("alignment_dir_W"),
               )
               SegmentChoiceButton(
-                label = "$eastArrow تحريك للشرق",
+                label =
+                  strings.format(
+                    "%1\$s move %2\$s",
+                    eastArrow,
+                    siteDirections.dirLabel("E", strings.language),
+                  ),
                 selected = currentDir == "E",
                 onClick = {
                   val nextDir = if (currentDir == "E") "" else "E"
@@ -670,25 +753,27 @@ fun PointEditorSheet(
               modifier = Modifier.fillMaxWidth(),
             ) {
               OutlinedTextField(
-                value = if (currentLegacy.isNotEmpty() && currentLegacy != "نفس الاتجاه") currentLegacy else currentV,
+                value =
+                  if (currentLegacy.isNotEmpty() && currentLegacy != LEGACY_ALIGNMENT_SAME_DIRECTION) currentLegacy
+                  else currentV,
                 onValueChange = { nv ->
                   notes =
                     notes.copy(
                       alignment = PilingMath.encodeAlignmentNote(dir = currentDir, v = nv, legacyText = ""),
                     )
                 },
-                label = { Text("مقدار التحريك (سم - اختياري)") },
+                label = { Text(type.placeholder(strings.language)) },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 singleLine = true,
                 modifier = Modifier.weight(1f).testTag("alignment_cm_input"),
               )
               SegmentChoiceButton(
-                label = "نفس الاتجاه",
-                selected = currentLegacy == "نفس الاتجاه",
+                label = strings["Same direction"],
+                selected = currentLegacy == LEGACY_ALIGNMENT_SAME_DIRECTION,
                 onClick = {
                   val next =
-                    if (currentLegacy == "نفس الاتجاه") ""
-                    else "نفس الاتجاه"
+                    if (currentLegacy == LEGACY_ALIGNMENT_SAME_DIRECTION) ""
+                    else LEGACY_ALIGNMENT_SAME_DIRECTION
                   notes = notes.copy(alignment = next)
                 },
                 modifier = Modifier.widthIn(min = 104.dp).testTag("alignment_same_dir_button"),
@@ -704,13 +789,13 @@ fun PointEditorSheet(
           DashedPanel {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
               SegmentChoiceButton(
-                label = "تم التوقيع",
+                label = strings["Signed"],
                 selected = aug.sg == "y",
                 onClick = { notes = notes.copy(auger = aug.copy(sg = if (aug.sg == "y") "" else "y")) },
                 modifier = Modifier.weight(1f),
               )
               SegmentChoiceButton(
-                label = "بدون توقيع",
+                label = strings["Unsigned"],
                 selected = aug.sg == "n",
                 onClick = { notes = notes.copy(auger = aug.copy(sg = if (aug.sg == "n") "" else "n")) },
                 modifier = Modifier.weight(1f),
@@ -720,7 +805,7 @@ fun PointEditorSheet(
             OutlinedTextField(
               value = aug.note,
               onValueChange = { notes = notes.copy(auger = aug.copy(note = it)) },
-              label = { Text("ملاحظة (اختياري)") },
+              label = { Text(type.placeholder(strings.language)) },
               singleLine = true,
               modifier = Modifier.fillMaxWidth(),
             )
@@ -734,13 +819,13 @@ fun PointEditorSheet(
           DashedPanel {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
               SegmentChoiceButton(
-                label = "بدون تحديد",
+                label = strings["Unspecified"],
                 selected = dth.mode != "down" && dth.mode != "shift",
                 onClick = { notes = notes.copy(dth = dth.copy(mode = "")) },
                 modifier = Modifier.weight(1f).testTag("dth_mode_none"),
               )
               SegmentChoiceButton(
-                label = "حفر لأسفل",
+                label = strings["Drill down"],
                 selected = dth.mode == "down",
                 onClick = {
                   val nextMode = if (dth.mode == "down") "" else "down"
@@ -749,7 +834,7 @@ fun PointEditorSheet(
                 modifier = Modifier.weight(1f).testTag("dth_mode_down"),
               )
               SegmentChoiceButton(
-                label = "ترحيل",
+                label = strings["Shift"],
                 selected = dth.mode == "shift",
                 onClick = {
                   val nextMode = if (dth.mode == "shift") "" else "shift"
@@ -760,12 +845,7 @@ fun PointEditorSheet(
             }
             if (dth.mode == "shift") {
               Spacer(Modifier.height(8.dp))
-              listOf(
-                Triple("N", "شمال", "North"),
-                Triple("S", "جنوب", "South"),
-                Triple("E", "شرق", "East"),
-                Triple("W", "غرب", "West"),
-              ).forEach { (dk, ar, en) ->
+              listOf("N", "S", "E", "W").forEach { dk ->
                 val activeDir = dth.dirs.containsKey(dk)
                 Row(
                   verticalAlignment = Alignment.CenterVertically,
@@ -790,7 +870,10 @@ fun PointEditorSheet(
                       modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                     ) {
                       val dirArrow = siteDirections.arrowFor(dk)
-                      Text("$ar ($en) $dirArrow", style = MaterialTheme.typography.labelLarge)
+                      Text(
+                        text = "${siteDirections.dirLabel(dk, strings.language)} ($dk) $dirArrow",
+                        style = MaterialTheme.typography.labelLarge,
+                      )
                     }
                   }
                   if (activeDir) {
@@ -801,7 +884,7 @@ fun PointEditorSheet(
                         nextDirs[dk] = nv
                         notes = notes.copy(dth = dth.copy(dirs = nextDirs))
                       },
-                      placeholder = { Text("سم") },
+                      placeholder = { Text(strings["cm"]) },
                       keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                       singleLine = true,
                       modifier = Modifier.width(120.dp),
@@ -813,13 +896,13 @@ fun PointEditorSheet(
             Spacer(Modifier.height(6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
               SegmentChoiceButton(
-                label = "تم التوقيع",
+                label = strings["Signed"],
                 selected = dth.sg == "y",
                 onClick = { notes = notes.copy(dth = dth.copy(sg = if (dth.sg == "y") "" else "y")) },
                 modifier = Modifier.weight(1f),
               )
               SegmentChoiceButton(
-                label = "بدون توقيع",
+                label = strings["Unsigned"],
                 selected = dth.sg == "n",
                 onClick = { notes = notes.copy(dth = dth.copy(sg = if (dth.sg == "n") "" else "n")) },
                 modifier = Modifier.weight(1f),
@@ -829,7 +912,7 @@ fun PointEditorSheet(
             OutlinedTextField(
               value = dth.note,
               onValueChange = { notes = notes.copy(dth = dth.copy(note = it)) },
-              label = { Text("ملاحظة (اختياري)") },
+              label = { Text(type.placeholder(strings.language)) },
               singleLine = true,
               modifier = Modifier.fillMaxWidth(),
             )
@@ -842,12 +925,18 @@ fun PointEditorSheet(
           val dist = notes.dist ?: DistMoveNote()
           val p1Code = siteDirections.normalizedPile1Dir
           val endCode = siteDirections.pileEndDir
-          val p1Label = siteDirections.pile1LabelAr()
-          val endLabel = siteDirections.pileEndLabelAr()
+          val p1Label = siteDirections.dirLabel(p1Code, strings.language)
+          val endLabel = siteDirections.dirLabel(endCode, strings.language)
           DashedPanel {
             val lineCols = PilingConstants.colsForLine(effectiveCoord.line)
             Text(
-              text = "حدد مقدار تحريك هذا البايل والاتجاه (← $p1Label نحو P1 · $endLabel → نحو P$lineCols). هذا التعليق مستقل عن «مسافات الخط».",
+              text =
+                strings.format(
+                  "Set the movement amount and direction for this pile (← %1\$s toward P1 · %2\$s → toward P%3\$d). This comment is independent of line distances.",
+                  p1Label,
+                  endLabel,
+                  lineCols,
+                ),
               style = MaterialTheme.typography.bodySmall,
               color = ext.mutedText,
               modifier = Modifier.padding(bottom = 8.dp),
@@ -860,20 +949,20 @@ fun PointEditorSheet(
               OutlinedTextField(
                 value = dist.v,
                 onValueChange = { notes = notes.copy(dist = dist.copy(v = it, auto = false)) },
-                label = { Text("مقدار التحريك") },
-                placeholder = { Text("مثال 12") },
+                label = { Text(strings["Movement amount"]) },
+                placeholder = { Text(strings["Example: 12"]) },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 singleLine = true,
                 modifier = Modifier.weight(1f),
               )
               SegmentChoiceButton(
-                label = "سم",
+                label = strings["cm"],
                 selected = dist.unit != "m",
                 onClick = { notes = notes.copy(dist = dist.copy(unit = "cm")) },
                 modifier = Modifier.width(64.dp),
               )
               SegmentChoiceButton(
-                label = "متر",
+                label = strings["m"],
                 selected = dist.unit == "m",
                 onClick = { notes = notes.copy(dist = dist.copy(unit = "m")) },
                 modifier = Modifier.width(64.dp),
@@ -881,13 +970,13 @@ fun PointEditorSheet(
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
               SegmentChoiceButton(
-                label = "← $p1Label (نحو P1)",
+                label = strings.format("← %1\$s (toward P1)", p1Label),
                 selected = siteDirections.isLeftDirection(dist.dir),
                 onClick = { notes = notes.copy(dist = dist.copy(dir = p1Code, auto = false)) },
                 modifier = Modifier.weight(1f),
               )
               SegmentChoiceButton(
-                label = "$endLabel (نحو P$lineCols) →",
+                label = strings.format("%1\$s (toward P%2\$d) →", endLabel, lineCols),
                 selected = !siteDirections.isLeftDirection(dist.dir),
                 onClick = { notes = notes.copy(dist = dist.copy(dir = endCode, auto = false)) },
                 modifier = Modifier.weight(1f),
@@ -901,7 +990,7 @@ fun PointEditorSheet(
       // User-defined custom comments
       if (customCommentTypes.isNotEmpty()) {
         Text(
-          text = "كومنتات مخصصة",
+          text = strings["Custom comments"],
           style = MaterialTheme.typography.labelMedium,
           color = ext.mutedText,
           modifier = Modifier.padding(top = 2.dp, bottom = 6.dp),
@@ -970,7 +1059,7 @@ fun PointEditorSheet(
               OutlinedTextField(
                 value = notes.customNotes[ct.id].orEmpty(),
                 onValueChange = { nv -> notes = notes.withCustomType(ct.id, nv) },
-                placeholder = { Text(ct.placeholder, style = MaterialTheme.typography.bodySmall) },
+                placeholder = { Text(ct.placeholder(strings.language), style = MaterialTheme.typography.bodySmall) },
                 singleLine = true,
                 modifier = Modifier.width(148.dp).testTag("input_custom_${ct.id}"),
               )
@@ -990,7 +1079,7 @@ fun PointEditorSheet(
         ) {
           Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
           Spacer(Modifier.width(6.dp))
-          Text("إضافة كومنت جديد")
+          Text(strings["Add new comment"])
         }
         if (onOpenCommentsManager != null) {
           OutlinedButton(
@@ -1002,9 +1091,13 @@ fun PointEditorSheet(
             shape = RoundedCornerShape(14.dp),
             modifier = Modifier.heightIn(min = 48.dp).testTag("point_editor_manage_comments_button"),
           ) {
-            Icon(Icons.Default.Edit, contentDescription = "تعديل الأسماء", modifier = Modifier.size(16.dp))
+            Icon(
+              Icons.Default.Edit,
+              contentDescription = strings["Rename notes"],
+              modifier = Modifier.size(16.dp),
+            )
             Spacer(Modifier.width(4.dp))
-            Text("تعديل الأسماء")
+            Text(strings["Rename notes"])
           }
         }
       }
@@ -1041,7 +1134,8 @@ fun PointEditorSheet(
           modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("point_save_button"),
         ) {
           Text(
-            text = if (effectiveCoord == null) "إضافة للنقاط المحددة" else "حفظ وإغلاق",
+            text =
+              if (effectiveCoord == null) strings["Add to selected points"] else strings["Save & close"],
             fontWeight = FontWeight.ExtraBold,
           )
         }
@@ -1062,7 +1156,13 @@ fun PointEditorSheet(
               shape = RoundedCornerShape(14.dp),
               modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("point_save_next_button"),
             ) {
-              Text("حفظ والتالي ▼")
+              Text(strings["Save & next"])
+              Spacer(Modifier.width(4.dp))
+              Icon(
+                imageVector = Icons.Default.KeyboardArrowDown,
+                contentDescription = null,
+                modifier = Modifier.size(17.dp),
+              )
             }
           }
 
@@ -1086,7 +1186,9 @@ fun PointEditorSheet(
             colors = ButtonDefaults.outlinedButtonColors(contentColor = StatusBadRed),
             modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("point_clear_button"),
           ) {
-            Text(if (effectiveCoord == null) "إزالة المختار منها" else "مسح النقطة")
+            Text(
+              if (effectiveCoord == null) strings["Remove from selected points"] else strings["Clear point"]
+            )
           }
 
           if (effectiveCoord == null) {
@@ -1095,7 +1197,7 @@ fun PointEditorSheet(
               shape = RoundedCornerShape(14.dp),
               modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("point_close_button"),
             ) {
-              Text("إغلاق")
+              Text(strings["Close"])
             }
           }
         }
@@ -1126,9 +1228,10 @@ private fun PointEditorInstructionsPanel(
   onSaveAndClose: () -> Unit,
 ) {
   val ext = LocalPilingColors.current
+  val strings = LocalAppStrings.current
   val lineCode = PilingMath.formatLineCode(line, linePrefix)
   val isExterior = PilingConstants.isExteriorLine(line)
-  var copiedRecently by remember(groups) { mutableStateOf(false) }
+  var copiedRecently by remember(groups, strings.language) { mutableStateOf(false) }
 
   Column(
     verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -1147,14 +1250,23 @@ private fun PointEditorInstructionsPanel(
       ) {
         Column(modifier = Modifier.weight(1f)) {
           Text(
-            text = "تعليمات $lineCode" + (if (isExterior) " (Exterior)" else ""),
+            text =
+              strings.format(
+                "Instructions for %1\$s%2\$s",
+                lineCode,
+                if (isExterior) " (${strings["Exterior"]})" else "",
+              ),
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.ExtraBold,
           )
           Text(
             text =
-              if (groups.isEmpty()) "أضف كومنتات أو مسافات لتوليد التعليمات تلقائيًا"
-              else "مرتبة حسب الأولوية ومفصولة تلقائيًا (${groups.size} فئات)",
+              if (groups.isEmpty()) strings["Add comments or distances to generate instructions automatically"]
+              else
+                strings.format(
+                  "Sorted by priority and separated automatically (%1\$d categories)",
+                  groups.size,
+                ),
             style = MaterialTheme.typography.bodySmall,
             color = ext.mutedText,
           )
@@ -1169,6 +1281,7 @@ private fun PointEditorInstructionsPanel(
                   line = line,
                   linePrefix = linePrefix,
                   groups = groups,
+                  language = strings.language,
                 )
               onCopyText(text)
               copiedRecently = true
@@ -1178,11 +1291,11 @@ private fun PointEditorInstructionsPanel(
           ) {
             Icon(
               imageVector = if (copiedRecently) Icons.Default.Check else Icons.Default.ContentCopy,
-              contentDescription = "نسخ التعليمات",
+              contentDescription = strings["Copy instructions"],
               modifier = Modifier.size(16.dp),
             )
             Spacer(Modifier.width(4.dp))
-            Text(if (copiedRecently) "تم النسخ" else "نسخ التعليمات")
+            Text(if (copiedRecently) strings["Copied"] else strings["Copy instructions"])
           }
         }
       }
@@ -1196,7 +1309,7 @@ private fun PointEditorInstructionsPanel(
         modifier = Modifier.fillMaxWidth(),
       ) {
         Text(
-          text = "لا توجد تعليمات أو مهام مسجلة في $lineCode حتى الآن.",
+          text = strings.format("No instructions or tasks are recorded for %1\$s yet.", lineCode),
           style = MaterialTheme.typography.bodyMedium,
           color = ext.mutedText,
           modifier = Modifier.padding(16.dp),
@@ -1306,7 +1419,7 @@ private fun PointEditorInstructionsPanel(
       shape = RoundedCornerShape(14.dp),
       modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("instructions_close_button"),
     ) {
-      Text("حفظ وإغلاق", fontWeight = FontWeight.ExtraBold)
+      Text(strings["Save & close"], fontWeight = FontWeight.ExtraBold)
     }
   }
 }
@@ -1336,14 +1449,14 @@ fun SegmentChoiceButton(
   val ext = LocalPilingColors.current
   Surface(
     onClick = onClick,
-    shape = RoundedCornerShape(12.dp),
+    shape = RoundedCornerShape(10.dp),
     color =
-      if (selected) MaterialTheme.colorScheme.onSurface
+      if (selected) MaterialTheme.colorScheme.primary
       else MaterialTheme.colorScheme.surface,
     border =
       BorderStroke(
         1.5.dp,
-        if (selected) MaterialTheme.colorScheme.onSurface else ext.lineBorder,
+        if (selected) MaterialTheme.colorScheme.primary else ext.lineBorder,
       ),
     modifier = modifier.heightIn(min = 44.dp),
   ) {
@@ -1352,7 +1465,7 @@ fun SegmentChoiceButton(
         text = label,
         style = MaterialTheme.typography.labelLarge,
         color =
-          if (selected) MaterialTheme.colorScheme.background
+          if (selected) MaterialTheme.colorScheme.onPrimary
           else MaterialTheme.colorScheme.onSurface,
       )
     }

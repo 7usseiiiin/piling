@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -41,6 +42,8 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -67,13 +70,14 @@ import com.example.ui.theme.DeepSlate
 import com.example.ui.theme.HandoverGreen
 import com.example.ui.theme.LineCommentTintDark
 import com.example.ui.theme.LineCommentTintLight
+import com.example.ui.theme.LocalAppStrings
 import com.example.ui.theme.LocalPilingColors
 import com.example.ui.theme.OppOrangeBg
 import com.example.ui.theme.SlopeNorthBg
 import com.example.ui.theme.SlopeNorthBorder
 import com.example.ui.theme.SlopeSouthBg
-import com.example.ui.theme.AccentTeal
-import com.example.ui.theme.AccentTealDark
+import com.example.ui.theme.AccentIndigo
+import com.example.ui.theme.AccentIndigoDark
 import com.example.ui.theme.StatusOkBg
 import com.example.ui.theme.StatusOkGreen
 import com.example.ui.theme.DthOrange
@@ -84,6 +88,16 @@ private data class DotSlice(
   val color: Color,
   val symbol: String,
 )
+
+internal fun gridItemIndexForLine(
+  targetLine: Int,
+  visibleLines: List<Int>,
+  hasInfoBanner: Boolean,
+): Int? {
+  val lineIndex = visibleLines.indexOf(targetLine)
+  if (lineIndex < 0) return null
+  return (if (hasInfoBanner) 1 else 0) + 2 + lineIndex
+}
 
 @Composable
 fun PilingGridBoard(
@@ -97,6 +111,8 @@ fun PilingGridBoard(
   p6ColorHex: String = "#0284C7",
   customCommentTypes: List<CustomCommentType> = emptyList(),
   lastEditedLine: Int? = null,
+  visibleExteriorLines: Set<Int> = PilingConstants.ALL_EXTERIOR_LINES,
+  tJointLines: Set<Int> = emptySet(),
   activeFilter: NoteType?,
   activeCustomFilterId: String? = null,
   multiSelectMode: Boolean,
@@ -108,15 +124,28 @@ fun PilingGridBoard(
   listState: LazyListState = rememberLazyListState(),
 ) {
   val ext = LocalPilingColors.current
-  val p6Color = remember(p6ColorHex) { PilingMath.parseComposeColor(p6ColorHex, AccentTeal) }
+  val strings = LocalAppStrings.current
+  val tJointAccent = if (ext.isDark) Color(0xFFFBBF24) else Color(0xFFB45309)
+  val p6Color = remember(p6ColorHex) { PilingMath.parseComposeColor(p6ColorHex, AccentIndigo) }
   val customStyleMap =
     remember(customCommentTypes) {
       customCommentTypes.associate { ct ->
         ct.id to (PilingMath.parseComposeColor(ct.colorHex, Color(0xFF0EA5E9)) to ct.symbol.ifBlank { "★" })
       }
     }
-  val hasActuals = rowActualSlopes.values.any { it.v.isNotBlank() || it.rel.isNotBlank() }
-  val hasNotes = rowCells.values.any { it.hasAnyComment() }
+  val visibleLines =
+    remember(visibleExteriorLines) {
+      (1..PilingConstants.LINES).filter { line ->
+        !PilingConstants.isExteriorLine(line) || line in visibleExteriorLines
+      }
+    }
+  val firstVisibleExterior = visibleLines.firstOrNull { PilingConstants.isExteriorLine(it) }
+  val hasActuals =
+    rowActualSlopes.any { (line, actual) ->
+      line in visibleLines && (actual.v.isNotBlank() || actual.rel.isNotBlank())
+    }
+  val hasNotes =
+    rowCells.any { (coord, notes) -> coord.line in visibleLines && notes.hasAnyComment() }
 
   CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
     LazyColumn(
@@ -146,14 +175,14 @@ fun PilingGridBoard(
             if (hasActuals) {
               ActualBadge(CenterSlopeActual(v = "", rel = "same"), prefixOnly = true)
               Spacer(Modifier.width(4.dp))
-              Text("فعلي مطابق", style = MaterialTheme.typography.bodySmall, color = ext.mutedText)
+              Text(strings["Actual matching"], style = MaterialTheme.typography.bodySmall, color = ext.mutedText)
               Spacer(Modifier.width(12.dp))
               ActualBadge(CenterSlopeActual(v = "", rel = "opp"), prefixOnly = true)
               Spacer(Modifier.width(4.dp))
-              Text("فعلي معكوس", style = MaterialTheme.typography.bodySmall, color = ext.mutedText)
+              Text(strings["Actual reversed"], style = MaterialTheme.typography.bodySmall, color = ext.mutedText)
             } else {
               Text(
-                text = "اضغط أي نقطة للتعديل، أو رقم الخط للمسافات",
+                text = strings["Tap any pile to edit, or a line number for distances"],
                 style = MaterialTheme.typography.bodySmall,
                 color = ext.mutedText,
               )
@@ -184,24 +213,25 @@ fun PilingGridBoard(
         linePrefix = linePrefix,
         siteDirections = siteDirections,
         p6Color = p6Color,
+        visibleExteriorLines = visibleExteriorLines,
       )
     }
 
     items(
-      count = PilingConstants.LINES,
-      key = { it + 1 },
+      items = visibleLines,
+      key = { it },
       contentType = { "piling_line" },
-    ) { index ->
-      val line = index + 1
+    ) { line ->
       val isExterior = PilingConstants.isExteriorLine(line)
       val lineCols = PilingConstants.colsForLine(line)
       val lineCenter = centerForLine(line)
       val isFive = line % 5 == 0
       val isLastEdited = lastEditedLine == line
+      val isTJoint = line in tJointLines
       val isGroupAlt = ((line - 1) / 5) % 2 == 1
-      val lastEditedAccent = Color(0xFF0284C7)
-      val lastEditedPillBg = Color(0xFF0F172A)
-      val lastEditedDotCyan = Color(0xFF38BDF8)
+      val lastEditedAccent = MaterialTheme.colorScheme.primary
+      val lastEditedPillBg = MaterialTheme.colorScheme.primary
+      val lastEditedOnPill = MaterialTheme.colorScheme.onPrimary
 
       var filledCount = 0
       for (col in 1..lineCols) {
@@ -234,16 +264,26 @@ fun PilingGridBoard(
               .clip(if (isLastEdited) RoundedCornerShape(10.dp) else RoundedCornerShape(0.dp))
               .background(rowBg)
               .border(
-                width = if (isLastEdited) 1.6.dp else 0.5.dp,
-                color = if (isLastEdited) lastEditedAccent else ext.lineBorder.copy(alpha = 0.35f),
+                width = when {
+                  isLastEdited -> 1.6.dp
+                  isTJoint -> 1.2.dp
+                  else -> 0.5.dp
+                },
+                color =
+                  when {
+                    isLastEdited -> lastEditedAccent
+                    isTJoint -> tJointAccent.copy(alpha = 0.65f)
+                    else -> ext.lineBorder.copy(alpha = 0.35f)
+                  },
                 shape = if (isLastEdited) RoundedCornerShape(10.dp) else RoundedCornerShape(0.dp),
               )
         ) {
-          if (line == 1) {
+          if (line == firstVisibleExterior) {
+            val labels = visibleExteriorLines.sorted().joinToString("/") { "$linePrefix$it" }
             GridSectionStrip(
               text =
-                "Exterior · ${linePrefix}1–${linePrefix}3 · 12 بايل" +
-                  if (centerForLine(1) > 0) " · السنتر P${centerForLine(1)}" else "",
+                strings.format("Exterior · %1\$s · 12 piles", labels) +
+                  if (centerForLine(line) > 0) strings.format(" · Center P%1\$d", centerForLine(line)) else "",
               endHint = "",
               accent = p6Color,
               tag = "exterior_section_banner",
@@ -251,9 +291,14 @@ fun PilingGridBoard(
           } else if (line == PilingConstants.EXTERIOR_LINES_MAX + 1) {
             GridSectionStrip(
               text =
-                "باقي الصفوف · ${linePrefix}4–${linePrefix}${PilingConstants.LINES} · 11 بايل" +
+                strings.format(
+                  "Other rows · %1\$s4–%2\$s%3\$d · 11 piles",
+                  linePrefix,
+                  linePrefix,
+                  PilingConstants.LINES,
+                ) +
                   if (centerForLine(PilingConstants.EXTERIOR_LINES_MAX + 1) > 0)
-                    " · السنتر P${centerForLine(PilingConstants.EXTERIOR_LINES_MAX + 1)}"
+                    strings.format(" · Center P%1\$d", centerForLine(PilingConstants.EXTERIOR_LINES_MAX + 1))
                   else "",
               endHint = "",
               accent = ext.mutedText,
@@ -299,6 +344,7 @@ fun PilingGridBoard(
                   color =
                     when {
                       isLastEdited -> lastEditedAccent
+                      isTJoint -> tJointAccent
                       isExterior -> p6Color
                       isFive || ext.isFieldMode -> MaterialTheme.colorScheme.onSurface
                       else -> ext.mutedText
@@ -313,7 +359,7 @@ fun PilingGridBoard(
                         .padding(horizontal = 3.dp, vertical = 0.5.dp),
                   ) {
                     Text(
-                      text = "EXT",
+                      text = strings["EXT"],
                       fontSize = 7.sp,
                       lineHeight = 9.sp,
                       fontWeight = FontWeight.ExtraBold,
@@ -324,6 +370,29 @@ fun PilingGridBoard(
                   }
                 }
               }
+              if (isTJoint) {
+                Box(
+                  contentAlignment = Alignment.Center,
+                  modifier =
+                    Modifier.align(Alignment.CenterHorizontally)
+                      .padding(top = 2.dp)
+                      .clip(RoundedCornerShape(4.dp))
+                      .background(tJointAccent.copy(alpha = if (ext.isDark) 0.24f else 0.14f))
+                      .border(0.7.dp, tJointAccent.copy(alpha = 0.65f), RoundedCornerShape(4.dp))
+                      .testTag("t_joint_badge_$line")
+                      .padding(horizontal = 4.dp, vertical = 0.5.dp),
+                ) {
+                  Text(
+                    text = "TJ",
+                    fontSize = 7.sp,
+                    lineHeight = 8.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = tJointAccent,
+                    maxLines = 1,
+                    softWrap = false,
+                  )
+                }
+              }
               if (isLastEdited) {
                 Row(
                   verticalAlignment = Alignment.CenterVertically,
@@ -332,7 +401,7 @@ fun PilingGridBoard(
                     Modifier.padding(top = 2.dp)
                       .clip(CircleShape)
                       .background(lastEditedPillBg)
-                      .border(0.8.dp, lastEditedDotCyan.copy(alpha = 0.65f), CircleShape)
+                      .border(0.8.dp, lastEditedOnPill.copy(alpha = 0.65f), CircleShape)
                       .testTag("last_edited_badge_$line")
                       .padding(horizontal = 5.dp, vertical = 1.5.dp),
                 ) {
@@ -340,14 +409,14 @@ fun PilingGridBoard(
                     modifier =
                       Modifier.size(4.5.dp)
                         .clip(CircleShape)
-                        .background(lastEditedDotCyan)
+                        .background(lastEditedOnPill)
                   )
                   Text(
-                    text = "آخر تعديل",
+                    text = strings["Last edited"],
                     fontSize = 7.5.sp,
                     lineHeight = 9.sp,
                     fontWeight = FontWeight.ExtraBold,
-                    color = Color.White,
+                    color = lastEditedOnPill,
                     maxLines = 1,
                     softWrap = false,
                   )
@@ -377,7 +446,7 @@ fun PilingGridBoard(
                     modifier =
                       Modifier.fillMaxWidth(filledCount / lineCols.toFloat())
                         .height(3.dp)
-                        .background(if (isExterior) p6Color else AccentTeal)
+                        .background(if (isExterior) p6Color else AccentIndigo)
                   )
                 }
               }
@@ -389,8 +458,8 @@ fun PilingGridBoard(
               when {
                 ext.isFieldMode && lineHasActual -> 56.dp
                 lineHasActual -> 52.dp
-                ext.isFieldMode -> 46.dp
-                else -> 42.dp
+                ext.isFieldMode -> 48.dp
+                else -> 44.dp
               }
             BoxWithConstraints(modifier = Modifier.weight(1f)) {
               val slotW = maxWidth / PilingConstants.MAX_COLS
@@ -440,6 +509,12 @@ fun PilingGridBoard(
                       (activeCustomFilterId != null && notes?.hasCustomType(activeCustomFilterId) != true)
                   val isPicked = coord in selectedPoints
                   val isCenter = lineCenter > 0 && col == lineCenter
+                  val notesDescription =
+                    when {
+                      slices.isEmpty() -> " · ${strings["no notes"]}"
+                      slices.size == 1 -> strings.format(" · %1\$d note", slices.size)
+                      else -> strings.format(" · %1\$d notes", slices.size)
+                    }
 
                   Box(
                     contentAlignment = Alignment.Center,
@@ -452,6 +527,16 @@ fun PilingGridBoard(
                           } else Modifier
                         )
                         .clickable { onDotClick(coord) }
+                        .semantics(mergeDescendants = true) {
+                          contentDescription =
+                            strings.format(
+                              "Pile P%1\$d · line %2\$d%3\$s%4\$s",
+                              col,
+                              line,
+                              if (isCenter) " · ${strings["Center"]}" else "",
+                              notesDescription,
+                            )
+                        }
                         .testTag("dot_${line}_$col"),
                   ) {
                     if (isCenter) {
@@ -535,8 +620,13 @@ private fun GridPileAxisHeader(
   linePrefix: String,
   siteDirections: SiteDirections,
   p6Color: Color,
+  visibleExteriorLines: Set<Int>,
 ) {
   val ext = LocalPilingColors.current
+  val firstVisibleExterior = visibleExteriorLines.filter(PilingConstants::isExteriorLine).minOrNull()
+  val hasVisibleExterior = firstVisibleExterior != null
+  val firstLine = firstVisibleExterior ?: (PilingConstants.EXTERIOR_LINES_MAX + 1)
+  val maxCols = if (hasVisibleExterior) PilingConstants.MAX_COLS else PilingConstants.COLS
   Column(
     modifier =
       Modifier.fillMaxWidth()
@@ -554,14 +644,14 @@ private fun GridPileAxisHeader(
           .padding(horizontal = 8.dp, vertical = 2.dp),
     ) {
       Text(
-        text = "${linePrefix}1 – ${linePrefix}${PilingConstants.LINES}",
+        text = "${linePrefix}$firstLine – ${linePrefix}${PilingConstants.LINES}",
         fontSize = 9.sp,
         fontWeight = FontWeight.Bold,
         color = p6Color,
         maxLines = 1,
       )
       Text(
-        text = "P1 – P${PilingConstants.MAX_COLS}",
+        text = "P1 – P$maxCols",
         fontSize = 9.sp,
         fontWeight = FontWeight.Bold,
         color = MaterialTheme.colorScheme.onSurface,
@@ -586,16 +676,17 @@ private fun GridPileAxisHeader(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.weight(1f),
       ) {
-        for (col in 1..PilingConstants.MAX_COLS) {
+        for (col in 1..maxCols) {
           val label =
             when (col) {
               1 -> "←P1"
               PilingConstants.MID -> "P6★"
-              PilingConstants.EXTERIOR_MID -> "P7★"
-              PilingConstants.MAX_COLS -> "P12→"
+              PilingConstants.EXTERIOR_MID -> if (hasVisibleExterior) "P7★" else "P7"
+              maxCols -> "P$maxCols→"
               else -> "P$col"
             }
-          val isCenterCol = col == PilingConstants.MID || col == PilingConstants.EXTERIOR_MID
+          val isCenterCol =
+            col == PilingConstants.MID || (hasVisibleExterior && col == PilingConstants.EXTERIOR_MID)
           Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier.weight(1f),
@@ -603,7 +694,7 @@ private fun GridPileAxisHeader(
             Text(
               text = label,
               fontSize = 8.5.sp,
-              fontWeight = if (isCenterCol || col == 1 || col == PilingConstants.MAX_COLS) FontWeight.ExtraBold else FontWeight.Bold,
+              fontWeight = if (isCenterCol || col == 1 || col == maxCols) FontWeight.ExtraBold else FontWeight.Bold,
               color = if (isCenterCol) p6Color else MaterialTheme.colorScheme.onSurface,
               maxLines = 1,
               softWrap = false,
@@ -678,7 +769,7 @@ private fun PileDotVisual(
           if (isPicked) {
             Modifier.border(2.dp, inkColor, CircleShape)
               .padding(2.dp)
-              .border(2.dp, AccentTeal, CircleShape)
+              .border(2.dp, AccentIndigo, CircleShape)
           } else Modifier
         ),
   ) {
@@ -836,7 +927,7 @@ private fun SlopeBadge(
 private fun ActualBadge(actual: CenterSlopeActual, prefixOnly: Boolean) {
   val isOpp = actual.rel == "opp"
   val bg = if (isOpp) OppOrangeBg else StatusOkBg
-  val fg = if (isOpp) DthOrange else StatusOkGreen
+  val fg = if (isOpp) DthOrange else HandoverGreen
   val sym = if (isOpp) "⇄" else "="
   val txt = if (prefixOnly) sym else "$sym${actual.v}"
   Box(
@@ -868,9 +959,10 @@ fun PenModeStickyStrip(
   modifier: Modifier = Modifier,
 ) {
   val ext = LocalPilingColors.current
+  val strings = LocalAppStrings.current
   val activeLabel =
     selectedCustomId?.let { cid -> customCommentTypes.firstOrNull { it.id == cid }?.name }
-      ?: selectedType.displayName(noteTypeTitles)
+      ?: selectedType.displayName(noteTypeTitles, strings.language)
   AnimatedVisibility(visible = visible, modifier = modifier) {
     Surface(
       color = MaterialTheme.colorScheme.surface,
@@ -880,7 +972,7 @@ fun PenModeStickyStrip(
       Column(
         modifier =
           Modifier.fillMaxWidth()
-            .border(width = 2.dp, color = AccentTeal)
+            .border(width = 2.dp, color = AccentIndigo)
             .padding(horizontal = 10.dp, vertical = 8.dp)
       ) {
         Row(
@@ -888,10 +980,11 @@ fun PenModeStickyStrip(
           modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
         ) {
           Text(
-            text = "وضع القلم — انقر النقطة لتطبيق: ",
+            text = strings["Pen mode — tap a pile to apply:"],
             style = MaterialTheme.typography.bodySmall,
             color = ext.mutedText,
           )
+          Spacer(Modifier.width(4.dp))
           Text(
             text = activeLabel,
             style = MaterialTheme.typography.labelLarge,
@@ -906,7 +999,7 @@ fun PenModeStickyStrip(
             modifier = Modifier.heightIn(min = 36.dp),
           ) {
             Text(
-              text = "إغلاق",
+              text = strings["Close"],
               style = MaterialTheme.typography.labelMedium,
               modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
             )
@@ -942,13 +1035,13 @@ fun PenModeStickyStrip(
                       .clip(CircleShape)
                       .background(t.color)
                       .then(
-                        if (isSel) Modifier.border(1.5.dp, AccentTeal, CircleShape)
+                        if (isSel) Modifier.border(1.5.dp, AccentIndigo, CircleShape)
                         else Modifier
                       )
                 )
                 Spacer(Modifier.width(6.dp))
                 Text(
-                  text = t.displayName(noteTypeTitles),
+                  text = t.displayName(noteTypeTitles, strings.language),
                   style = MaterialTheme.typography.labelMedium,
                   color =
                     if (isSel) MaterialTheme.colorScheme.background
@@ -984,7 +1077,7 @@ fun PenModeStickyStrip(
                       .clip(CircleShape)
                       .background(ctColor)
                       .then(
-                        if (isSel) Modifier.border(1.5.dp, AccentTeal, CircleShape)
+                        if (isSel) Modifier.border(1.5.dp, AccentIndigo, CircleShape)
                         else Modifier
                       )
                 )
@@ -1016,6 +1109,7 @@ fun MultiSelectStickyBar(
   modifier: Modifier = Modifier,
 ) {
   val ext = LocalPilingColors.current
+  val strings = LocalAppStrings.current
   AnimatedVisibility(visible = visible, modifier = modifier) {
     Surface(
       color = MaterialTheme.colorScheme.surface,
@@ -1031,7 +1125,7 @@ fun MultiSelectStickyBar(
             .padding(horizontal = 10.dp, vertical = 8.dp),
       ) {
         Text(
-          text = "المحدد: $selectedCount",
+          text = strings.format("Selected: %1\$d", selectedCount),
           style = MaterialTheme.typography.labelLarge,
           modifier = Modifier.weight(1f),
         )
@@ -1047,7 +1141,7 @@ fun MultiSelectStickyBar(
             ),
           modifier = Modifier.heightIn(min = 44.dp),
         ) {
-          Text("تطبيق", style = MaterialTheme.typography.labelMedium)
+          Text(strings["Apply"], style = MaterialTheme.typography.labelMedium)
         }
         OutlinedButton(
           onClick = onSelectAll,
@@ -1055,7 +1149,7 @@ fun MultiSelectStickyBar(
           contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
           modifier = Modifier.heightIn(min = 44.dp),
         ) {
-          Text("الكل", style = MaterialTheme.typography.labelMedium)
+          Text(strings["All"], style = MaterialTheme.typography.labelMedium)
         }
         OutlinedButton(
           onClick = if (selectedCount > 0) onClearSelection else onExit,
@@ -1063,7 +1157,10 @@ fun MultiSelectStickyBar(
           contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
           modifier = Modifier.heightIn(min = 44.dp),
         ) {
-          Text(if (selectedCount > 0) "مسح" else "إنهاء", style = MaterialTheme.typography.labelMedium)
+          Text(
+            if (selectedCount > 0) strings["Clear"] else strings["Exit"],
+            style = MaterialTheme.typography.labelMedium,
+          )
         }
       }
     }

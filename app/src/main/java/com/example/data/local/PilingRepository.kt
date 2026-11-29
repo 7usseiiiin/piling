@@ -13,6 +13,7 @@ import com.example.domain.model.SiteDirections
 import com.example.domain.model.SlopeRowData
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 
@@ -29,6 +30,36 @@ data class BlockDataBundle(
   val rowCommentCounts: List<Int>, // index 1..3
 )
 
+internal fun visibleBlockCommentCounts(
+  cells: List<PileCellEntity>,
+  settings: AppSettings,
+): Map<String, Int> =
+  cells
+    .filter { it.hasComment && settings.isLineVisible(it.line) }
+    .groupingBy { it.block }
+    .eachCount()
+
+internal fun completedProjectsTodayCount(
+  reports: List<ReportSnapshotEntity>,
+  cells: List<PileCellEntity>,
+  settings: AppSettings,
+  startOfDayMillis: Long,
+): Int {
+  val blocks =
+    reports
+      .filter { it.createdAt >= startOfDayMillis }
+      .map { it.block }
+      .toMutableSet()
+  cells
+    .filter {
+      it.updatedAt >= startOfDayMillis &&
+        settings.isLineVisible(it.line) &&
+        PilingSerializer.decodePileNotes(it.notesJson).handover != null
+    }
+    .forEach { blocks += it.block }
+  return blocks.size
+}
+
 class PilingRepository(
   private val dao: PilingDao,
   private val prefs: PreferencesStore,
@@ -38,13 +69,21 @@ class PilingRepository(
   val totalCommentCellsFlow: Flow<Int> = dao.observeTotalCommentCellsCount()
   val usedBlocksCountFlow: Flow<Int> = dao.observeUsedBlocksCount()
   val blockCommentCountsFlow: Flow<Map<String, Int>> =
-    dao.observeBlockCommentCounts().map { list -> list.associate { it.block to it.cnt } }
+    combine(dao.observeAllCells(), prefs.settingsFlow) { cells, settings ->
+      visibleBlockCommentCounts(cells, settings)
+    }.flowOn(Dispatchers.Default)
   val savedFilesFlow: Flow<List<SavedFileEntity>> = dao.observeSavedFiles()
   val reportSnapshotsFlow: Flow<List<ReportSnapshotEntity>> = dao.observeReportSnapshots()
   val totalReportsCountFlow: Flow<Int> = dao.observeTotalReportsCount()
 
   fun observeCompletedProjectsTodayCount(startOfDayMillis: Long): Flow<Int> =
-    dao.observeCompletedProjectsTodayCount(startOfDayMillis)
+    combine(
+      dao.observeReportSnapshots(),
+      dao.observeAllCells(),
+      prefs.settingsFlow,
+    ) { reports, cells, settings ->
+      completedProjectsTodayCount(reports, cells, settings, startOfDayMillis)
+    }.flowOn(Dispatchers.Default)
 
   val mergedSlopesFlow: Flow<Map<String, Map<Int, SlopeRowData>>> =
     dao.observeImportedSlopes().map { entities ->
@@ -228,6 +267,13 @@ class PilingRepository(
 
   suspend fun setSlopeArrowFlip(enabled: Boolean) = prefs.setSlopeArrowFlip(enabled)
 
+  suspend fun setVisibleRows(rows: Set<Int>) = prefs.setVisibleRows(rows)
+
+  suspend fun setVisibleExteriorLines(lines: Set<Int>) =
+    prefs.setVisibleExteriorLines(lines)
+
+  suspend fun setTJointLines(lines: Set<Int>) = prefs.setTJointLines(lines)
+
   suspend fun upsertImportedSlopes(entities: List<ImportedSlopeEntity>) {
     dao.upsertImportedSlopes(entities)
   }
@@ -253,6 +299,9 @@ class PilingRepository(
     autoMoveComments: Boolean = true,
     autoAdjustOnSave: Boolean = true,
     slopeArrowFlip: Boolean = false,
+    visibleRows: Set<Int> = setOf(1, 2, 3),
+    visibleExteriorLines: Set<Int> = PilingConstants.ALL_EXTERIOR_LINES,
+    tJointLines: Set<Int> = emptySet(),
   ): String {
     val cells = dao.getAllCellsOnce()
     val actuals = dao.getAllActualSlopesOnce()
@@ -277,14 +326,30 @@ class PilingRepository(
       autoMoveComments = autoMoveComments,
       autoAdjustOnSave = autoAdjustOnSave,
       slopeArrowFlip = slopeArrowFlip,
+      visibleRows = visibleRows,
+      visibleExteriorLines = visibleExteriorLines,
+      tJointLines = tJointLines,
     )
   }
 
   suspend fun importFullBackupJson(rawJson: String): BackupPayload {
     val payload = PilingSerializer.decodeBackupJson(rawJson)
+    val validCells =
+      payload.cells.filter { c ->
+        c.block.isNotBlank() &&
+          c.row in 1..PilingConstants.ROWS &&
+          c.line in 1..PilingConstants.LINES &&
+          c.col in 1..PilingConstants.colsForLine(c.line)
+      }
+    val validActuals =
+      payload.actualSlopes.filter { a ->
+        a.block.isNotBlank() &&
+          a.row in 1..PilingConstants.ROWS &&
+          a.line in 1..PilingConstants.LINES
+      }
     dao.replaceAllData(
-      cells = payload.cells,
-      actualSlopes = payload.actualSlopes,
+      cells = validCells,
+      actualSlopes = validActuals,
       importedSlopes = payload.importedSlopes,
     )
     prefs.setDistanceLimits(payload.limits)
@@ -303,6 +368,9 @@ class PilingRepository(
     payload.autoMoveComments?.let { prefs.setAutoMoveComments(it) }
     payload.autoAdjustOnSave?.let { prefs.setAutoAdjustOnSave(it) }
     payload.slopeArrowFlip?.let { prefs.setSlopeArrowFlip(it) }
+    payload.visibleRows?.takeIf { it.isNotEmpty() }?.let { prefs.setVisibleRows(it) }
+    payload.visibleExteriorLines?.let { prefs.setVisibleExteriorLines(it) }
+    payload.tJointLines?.let { prefs.setTJointLines(it) }
     return payload
   }
 
